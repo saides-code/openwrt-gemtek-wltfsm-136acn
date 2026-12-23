@@ -45,7 +45,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.arch }}
-          path: |
-            bin/packages/*/linkem/*.ipk
-            bin/targets/**/kmod-kthp*.ipk
+          # kmod-kthp is only compile-tested here: this SDK uses the malta/le
+          # kernel, so its .ipk does not match the ramips/mt7621 kernel.
+          path: bin/packages/*/linkem/*.ipk
           if-no-files-found: error
