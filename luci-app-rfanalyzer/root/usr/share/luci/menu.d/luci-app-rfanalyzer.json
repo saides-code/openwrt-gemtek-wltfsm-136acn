@@ -1,0 +1,13 @@
+{
+	"admin/status/rfanalyzer": {
+		"title": "RF Analysis",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "rfanalyzer/rf"
+		},
+		"depends": {
+			"acl": [ "luci-app-rfanalyzer" ]
+		}
+	}
+}

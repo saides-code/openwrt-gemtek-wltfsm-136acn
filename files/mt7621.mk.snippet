@@ -1,0 +1,33 @@
+# --- To add to target/linux/ramips/image/mt7621.mk ---
+# Same style as the Device/gemtek_wvrtm-1xxacn block already present upstream.
+# The node is named gemtek_wltfsm-136acn, so DEVICE_DTS defaults to
+# dts/mt7621_gemtek_wltfsm-136acn.dts and SUPPORTED_DEVICES to gemtek,wltfsm-136acn.
+
+define Device/gemtek_wltfsm-136acn
+  $(Device/nand)
+  $(Device/uimage-lzma-loader)
+  KERNEL_SIZE := 4096k
+  IMAGE_SIZE := 89600k
+  DEVICE_VENDOR := Gemtek
+  DEVICE_MODEL := WLTFSM-136ACN
+  DEVICE_ALT0_VENDOR := Linkem
+  DEVICE_ALT0_MODEL := WLTFSM-136ACN
+  DEVICE_PACKAGES := kmod-mt7603 kmod-mt76x2 kmod-usb3 \
+	kmod-usb-net-cdc-ether kmod-usb-acm kmod-kthp uboot-envtools \
+	sequans-lte -wpad-basic-mbedtls wpad-mbedtls usteer
+endef
+TARGET_DEVICES += gemtek_wltfsm-136acn
+
+# Notes:
+#  - kmod-mt7603 + kmod-mt76x2: the two WiFi radios (2.4 and 5 GHz).
+#  - kmod-usb3: xhci controller (LTE module port).
+#  - kmod-usb-net-cdc-ether + kmod-usb-acm: data interface and AT port
+#    (ttyACM) of the Sequans module.
+#  - kmod-kthp: THP driver of the Sequans module (package in package/kthp,
+#    out of tree: drop it for an upstream submission until it is accepted).
+#  - uboot-envtools: the env is standard redundant U-Boot (Env1/Env2, 0x20000);
+#    needed by sysupgrade to set mtddevnum=5 (boot the OpenWrt bank).
+#  - sequans-lte: netifd "sequans" protocol; the module firmware and sequansd
+#    are NOT included, used read-only from the stock image in Kernel2.
+#  - no kmod-gpio-nxp-74hc164 / kmod-spi-gpio: the LEDs are on direct GPIOs,
+#    not on the WVRTM's SPI expander.

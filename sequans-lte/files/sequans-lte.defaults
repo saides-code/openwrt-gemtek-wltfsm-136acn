@@ -1,0 +1,21 @@
+#!/bin/sh
+# Creates the "lte" interface (disabled) and puts it in the wan firewall zone.
+# Enabling it from LuCI = powering the module on; disabling it = powering off.
+
+uci -q get network.lte >/dev/null && exit 0
+
+uci batch <<EOF
+set network.lte=interface
+set network.lte.proto='sequans'
+set network.lte.disabled='1'
+set network.lte.auto='1'
+EOF
+uci commit network
+
+zone=$(uci show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -1)
+if [ -n "$zone" ]; then
+	uci -q del_list firewall.$zone.network='lte'
+	uci add_list firewall.$zone.network='lte'
+	uci commit firewall
+fi
+exit 0

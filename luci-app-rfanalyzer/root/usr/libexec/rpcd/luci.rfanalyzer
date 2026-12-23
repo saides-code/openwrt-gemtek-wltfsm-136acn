@@ -1,0 +1,266 @@
+#!/bin/sh
+# rpcd backend for luci-app-rfanalyzer: RF diagnostics of the Gemtek
+# WLTFSM-136ACN router. Two sources:
+#   - Sequans SQN3220 LTE (3.5 GHz): FFT spectrum, per-antenna PHY, cells.
+#   - mt76 WiFi (2.4/5 GHz): nearby networks via iwinfo.
+#
+# ALL methods are READ-ONLY. Some are however inherently "disruptive" to the
+# link and the frontend only calls them on demand:
+#   - lte_cells  -> starts scanCell: interrupts any ongoing LTE sync.
+#   - wifi_scan  -> iwinfo scan: briefly drops that radio's WiFi.
+# lte_fft and lte_phy are passive measurements on the current carrier (no drop).
+. /usr/share/libubox/jshn.sh
+
+# send one or more AT commands to the module (single session, faster)
+AT() { sequans-lte at "$@" 2>/dev/null; }
+
+# extract the value after ":" from the first line containing the label $2
+field() { printf '%s\n' "$1" | grep -F "$2" | head -1 | sed 's/^[^:]*: *//; s/ *$//'; }
+
+# --- input validation (parameters come from the web, must be sanitized) ---
+# allowed interface name: safe characters only (no shell/path tricks)
+valid_dev() { case "$1" in ''|*[!A-Za-z0-9._:-]*) return 1 ;; esac; return 0; }
+# minimal escaping of a string inside JSON (backslash and double quotes)
+jstr() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+m_lte_status() {
+	local out stat idx rsrp op arfcn pci camp
+	out=$(AT 'AT+CEREG?' 'AT+CESQ' 'AT+COPS?' 'AT!="showSearchContext"')
+	stat=$(printf '%s' "$out" | sed -n 's/.*+CEREG:[ ]*[0-9]*,\([0-9]*\).*/\1/p' | head -1)
+	idx=$(printf '%s' "$out" | sed -n 's/.*+CESQ:[ ]*[0-9]*,[0-9]*,[0-9]*,[0-9]*,[0-9]*,\([0-9]*\).*/\1/p' | head -1)
+	if [ -n "$idx" ] && [ "$idx" -lt 255 ] 2>/dev/null; then rsrp=$((-140 + idx)); else rsrp=null; fi
+	op=$(printf '%s' "$out" | sed -n 's/.*+COPS:[^,]*,[^,]*,"\([^"]*\)".*/\1/p' | head -1)
+	# current serving cell (passive, no scan): the carrier the modem is tuned
+	# to, and therefore the one shown by the waterfall/waveform.
+	arfcn=$(field "$out" 'dlArfcn')
+	pci=$(field "$out" 'searchPci')
+	camp=$(field "$out" 'state ')
+	printf '{"reg":%s,"rsrp":%s,"operator":"%s","arfcn":"%s","pci":"%s","camp":"%s"}\n' \
+		"${stat:-null}" "$rsrp" "$(jstr "$op")" "$(jstr "$arfcn")" "$(jstr "$pci")" "$(jstr "$camp")"
+}
+
+m_lte_phy() {
+	local out
+	out=$(AT 'AT!="showPhyStats"')
+	printf '{'
+	printf '"sync":"%s",'              "$(jstr "$(field "$out" 'Synchro state')")"
+	printf '"rsrp0":"%s","rsrp1":"%s",' "$(field "$out" 'RSRP  0')"       "$(field "$out" 'RSRP  1')"
+	printf '"rsrq":"%s",'              "$(field "$out" 'RSRQ ')"
+	printf '"noise0":"%s","noise1":"%s",' "$(field "$out" 'Noise level 0')" "$(field "$out" 'Noise level 1')"
+	printf '"cinr0":"%s","cinr1":"%s",' "$(field "$out" 'CINR 0 RS')"      "$(field "$out" 'CINR 1 RS')"
+	printf '"sinr0":"%s","sinr1":"%s",' "$(field "$out" 'WB SINR 0')"      "$(field "$out" 'WB SINR 1')"
+	printf '"agc0":"%s","agc1":"%s",'   "$(field "$out" 'AGC RX gain 0')"  "$(field "$out" 'AGC RX gain 1')"
+	printf '"psd0":"%s","psd1":"%s",'   "$(field "$out" 'RX PSD 0  (dBm)')" "$(field "$out" 'RX PSD 1  (dBm)')"
+	printf '"foff":"%s"'               "$(field "$out" 'Frequency offset RF')"
+	printf '}\n'
+}
+
+m_lte_fft() {
+	local s n out min max bins
+	json_load "$1" 2>/dev/null
+	json_get_var s scStart; json_get_var n scNum
+	s=${s:-1}; n=${n:-96}
+	case "$s" in ''|*[!0-9]*) s=1 ;; esac
+	case "$n" in ''|*[!0-9]*) n=96 ;; esac
+	out=$(AT "AT!=\"zspFftMeas scStart=$s scNum=$n\"")
+	min=$(field "$out" 'Min (dBFs)'); max=$(field "$out" 'Max (dBFs)')
+	# the ASCII histogram is converted to a level (dBFs) per column: the bar
+	# height (filled rows from the bottom) is scaled between min and max.
+	bins=$(printf '%s\n' "$out" | awk -v mn="${min:-0}" -v mx="${max:-0}" '
+		/Max \(dBFs\)/ { cap=1; next }
+		cap && /OK/     { cap=0 }
+		cap             { rows[nr++]=$0; L=length($0); if (L>w) w=L }
+		END {
+			printf "["; first=1
+			for (c=1; c<=w; c++) {
+				top=-1
+				for (r=0; r<nr; r++) {
+					ch=substr(rows[r], c, 1)
+					if (ch != " " && ch != "") { top=r; break }
+				}
+				h=(top<0)?0:(nr-top)
+				db=mn + (nr?h/nr:0)*(mx-mn)
+				if (!first) printf ","
+				printf "%.1f", db; first=0
+			}
+			printf "]"
+		}')
+	[ -n "$bins" ] || bins="[]"
+	printf '{"min":%s,"max":%s,"bins":%s}\n' "${min:-0}" "${max:-0}" "$bins"
+}
+
+m_lte_cells() {
+	local b out
+	json_load "$1" 2>/dev/null
+	json_get_var b bands; b=${b:-42,43}
+	case "$b" in ''|*[!0-9,]*) b=42,43 ;; esac
+	out=$(sequans-lte cells "$b" 16 2>/dev/null)
+	printf '%s\n' "$out" | awk '
+		BEGIN { printf "{\"cells\":["; first=1 }
+		/^\| *[0-9]+ *\|/ {
+			line=$0; sub(/^\| */, "", line)
+			n=split(line, a, / *\| */)
+			if (!first) printf ","; first=0
+			printf "{\"arfcn\":\"%s\",\"pci\":\"%s\",\"rsrp\":\"%s\",\"rsrq\":\"%s\",\"type\":\"%s\"}", a[3], a[4], a[7], a[9], a[2]
+		}
+		END { printf "]}" }'
+	printf '\n'
+}
+
+# freeze/unlock of cell reselection (blockCellResel):
+#   mode = disabled | reselOnly | bothMeasAndResel  (verified live).
+# reselOnly freezes the current serving cell without blocking measurements.
+m_lte_freeze() {
+	local on
+	json_load "$1" 2>/dev/null; json_get_var on on
+	if [ "$on" = 1 ]; then
+		AT 'AT!="blockCellResel reselOnly"' >/dev/null
+		printf '{"frozen":true}\n'
+	else
+		AT 'AT!="blockCellResel disabled"' >/dev/null
+		printf '{"frozen":false}\n'
+	fi
+}
+
+# restore automatic selection: unblock reselection and clear any
+# "required cells" (setRequiredCells with no arguments = reset).
+m_lte_unlock() {
+	AT 'AT!="blockCellResel disabled"' 'AT!="setRequiredCells"' >/dev/null
+	printf '{"ok":true}\n'
+}
+
+m_wifi_status() {
+	local d ifn first=1
+	printf '{"ifaces":['
+	for d in /sys/class/net/*/phy80211; do
+		[ -e "$d" ] || continue
+		ifn=$(basename "$(dirname "$d")")
+		[ "$first" = 0 ] && printf ','; first=0
+		printf '"%s"' "$ifn"
+	done
+	printf ']}\n'
+}
+
+m_wifi_scan() {
+	local dev
+	json_load "$1" 2>/dev/null
+	json_get_var dev device
+	valid_dev "$dev" || { printf '{"error":"invalid device"}\n'; return; }
+	iwinfo "$dev" scan 2>/dev/null | awk '
+		BEGIN { printf "{\"nets\":["; first=1 }
+		function emit() {
+			if (!have) return
+			if (!first) printf ","; first=0
+			printf "{\"ssid\":\"%s\",\"signal\":\"%s\",\"channel\":\"%s\",\"enc\":\"%s\"}", es, sig, ch, enc
+		}
+		/Address:/ { emit(); have=1; es=""; sig=""; ch=""; enc="" }
+		/ESSID:/   { s=$0; sub(/.*ESSID: /, "", s); gsub(/"/, "", s); gsub(/\\/, "", s); es=s }
+		/Signal:/  { if (match($0, /-?[0-9]+ dBm/)) { sig=substr($0, RSTART, RLENGTH); sub(/ dBm/, "", sig) } }
+		/Channel:/ { s=$0; sub(/.*Channel: /, "", s); ch=s }
+		/Encryption:/ { s=$0; sub(/.*Encryption: /, "", s); gsub(/"/, "", s); gsub(/\\/, "", s); enc=s }
+		END { emit(); printf "]}" }'
+	printf '\n'
+}
+
+# per-channel occupancy/noise (airView-like) via 'iw survey dump': for each
+# channel the radio visited it gives active time, busy time and, on the channel
+# in use, the noise floor. utilization% = busy/active. mt76 does NOT expose a
+# raw spectral FFT, so this (+ AP density from the scan) is the channel
+# analysis that is possible.
+m_wifi_survey() {
+	local dev
+	json_load "$1" 2>/dev/null
+	json_get_var dev device
+	valid_dev "$dev" || { printf '{"error":"invalid device"}\n'; return; }
+	iw dev "$dev" survey dump 2>/dev/null | awk '
+		BEGIN { printf "{\"chans\":["; first=1 }
+		function emit() {
+			if (!have) return
+			if (!first) printf ","; first=0
+			printf "{\"freq\":%s,\"inuse\":%s,\"noise\":\"%s\",\"active\":%s,\"busy\":%s}", \
+				(freq==""?0:freq), inuse, noise, (active==""?0:active), (busy==""?0:busy)
+		}
+		/Survey data/ { emit(); have=1; freq=""; inuse="false"; noise=""; active=""; busy="" }
+		/frequency:/  { freq=$2; if ($0 ~ /in use/) inuse="true" }
+		/noise:/      { noise=$2 }
+		/channel active time:/ { active=$4 }
+		/channel busy time:/   { busy=$4 }
+		END { emit(); printf "]}" }'
+	printf '\n'
+}
+
+# raw mt76 PHY statistics from debugfs (read-only). Not all radios expose the
+# same files: phy1 (5G MT7612) has 'agc' (avg_rssi, false_cca), phy0 (2.4G
+# MT7603) has sensitivity_limit/dynamic_sensitivity. temperature/edcca here
+# return 0 (not calibrated) and are omitted on the UI side.
+m_wifi_radio() {
+	local dev phy B agc rssi fcca lgain sens dyn tgt
+	json_load "$1" 2>/dev/null; json_get_var dev device
+	valid_dev "$dev" || { printf '{"error":"invalid device"}\n'; return; }
+	phy=$(echo "$dev" | sed 's/-.*//')
+	B=/sys/kernel/debug/ieee80211/$phy/mt76
+	agc=$(cat "$B/agc" 2>/dev/null)
+	rssi=$(field "$agc" 'avg_rssi'); fcca=$(field "$agc" 'false_cca'); lgain=$(field "$agc" 'low_gain')
+	sens=$(cat "$B/sensitivity_limit" 2>/dev/null); dyn=$(cat "$B/dynamic_sensitivity" 2>/dev/null)
+	tgt=$(sed -n 's/Target power:[ ]*//p' "$B/txpower" 2>/dev/null | head -1)
+	printf '{"phy":"%s","avg_rssi":"%s","false_cca":"%s","low_gain":"%s","sens_limit":"%s","dyn_sens":"%s","txpower":"%s"}\n' \
+		"$phy" "$rssi" "$fcca" "$lgain" "$sens" "$dyn" "$tgt"
+}
+
+# real-time snapshot of the operating channel ONLY (for frequent polling):
+# active/busy time of the channel in use (the frontend computes the delta ->
+# instantaneous utilization%) + agc (avg_rssi, false_cca) where the radio
+# exposes it (5G). A single call.
+m_wifi_live() {
+	local dev phy B sv f a b nz agc rssi fcca
+	json_load "$1" 2>/dev/null; json_get_var dev device
+	valid_dev "$dev" || { printf '{"error":"invalid device"}\n'; return; }
+	phy=$(echo "$dev" | sed 's/-.*//')
+	B=/sys/kernel/debug/ieee80211/$phy/mt76
+	sv=$(iw dev "$dev" survey dump 2>/dev/null | awk '
+		/frequency:/ { inuse=($0 ~ /in use/); if (inuse) f=$2 }
+		inuse && /channel active time:/ { a=$4 }
+		inuse && /channel busy time:/   { b=$4 }
+		inuse && /noise:/               { nz=$2 }
+		END { printf "%s %s %s %s", f+0, a+0, b+0, (nz=="" ? "" : nz) }')
+	f=${sv%% *}; sv=${sv#* }; a=${sv%% *}; sv=${sv#* }; b=${sv%% *}; nz=${sv##* }
+	agc=$(cat "$B/agc" 2>/dev/null)
+	rssi=$(field "$agc" 'avg_rssi'); fcca=$(field "$agc" 'false_cca')
+	printf '{"freq":%s,"active":%s,"busy":%s,"noise":"%s","avg_rssi":"%s","false_cca":"%s"}\n' \
+		"${f:-0}" "${a:-0}" "${b:-0}" "$nz" "$rssi" "$fcca"
+}
+
+case "$1" in
+	list)
+		json_init
+		json_add_object "lte_status"; json_close_object
+		json_add_object "lte_phy";    json_close_object
+		json_add_object "lte_fft";    json_add_int "scStart" 0; json_add_int "scNum" 0; json_close_object
+		json_add_object "lte_cells";  json_add_string "bands" ""; json_close_object
+		json_add_object "lte_freeze"; json_add_int "on" 0; json_close_object
+		json_add_object "lte_unlock"; json_close_object
+		json_add_object "wifi_status"; json_close_object
+		json_add_object "wifi_scan";  json_add_string "device" ""; json_close_object
+		json_add_object "wifi_survey"; json_add_string "device" ""; json_close_object
+		json_add_object "wifi_radio"; json_add_string "device" ""; json_close_object
+		json_add_object "wifi_live"; json_add_string "device" ""; json_close_object
+		json_dump
+		;;
+	call)
+		input="$(cat)"
+		case "$2" in
+			lte_status)  m_lte_status ;;
+			lte_phy)     m_lte_phy ;;
+			lte_fft)     m_lte_fft "$input" ;;
+			lte_cells)   m_lte_cells "$input" ;;
+			lte_freeze)  m_lte_freeze "$input" ;;
+			lte_unlock)  m_lte_unlock ;;
+			wifi_status) m_wifi_status ;;
+			wifi_scan)   m_wifi_scan "$input" ;;
+			wifi_survey) m_wifi_survey "$input" ;;
+			wifi_radio)  m_wifi_radio "$input" ;;
+			wifi_live)   m_wifi_live "$input" ;;
+			*) printf '{}\n' ;;
+		esac
+		;;
+esac

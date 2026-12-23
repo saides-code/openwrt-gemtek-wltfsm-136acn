@@ -1,0 +1,225 @@
+#!/bin/sh
+# sequans-lte: powers the Sequans LTE module of the Gemtek WLTFSM-136ACN on/off.
+#
+# The module firmware (default.fw) and the sequansd daemon are proprietary and
+# are NOT part of this image: they are used in place, directly from the stock
+# firmware that stays intact and read-only in the "Kernel2" partition of every
+# router. Nothing is copied into the OpenWrt space.
+#
+# usage: sequans-lte start|stop|status|ifname|at "<AT command>" ...
+
+ROOT=/var/run/sequans-stock      # mount point of the stock rootfs (read-only)
+PIDF=/var/run/sequansd.pid
+UPPID=/var/run/sequans-keepup.pid
+LOOPF=/var/run/sequans-loop
+PWR=/sys/class/gpio/lte-power/value
+USBID=258d:2000                  # Sequans SQN3220: same on every unit
+
+log() { logger -t sequans-lte "$*"; echo "$*" >&2; }
+
+# true if the sysfs device $1 (USB interface) belongs to the Sequans module
+is_sequans() {
+	local d
+	d=$(readlink -f "$1/device/..") || return 1
+	[ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = "$USBID" ]
+}
+
+# network interface of the module (does not rely on the MAC, which may change)
+find_if() {
+	local i
+	for i in /sys/class/net/*; do
+		is_sequans "$i" && { echo "${i##*/}"; return 0; }
+	done
+	return 1
+}
+
+# AT port of the module (may not be ttyACM0 if something else is on external USB)
+find_tty() {
+	local t
+	for t in /sys/class/tty/ttyACM*; do
+		is_sequans "$t" && { echo "/dev/${t##*/}"; return 0; }
+	done
+	return 1
+}
+
+# offset of the squashfs rootfs inside the first uImage of a partition
+squash_offset() {
+	# stock multi uImage: 64 B header, kernel size (BE) at +64, kernel from
+	# +0x48; the squashfs rootfs (magic "hsqs") follows within a few bytes.
+	local dev=$1 ksz base o
+	[ "$(dd if="$dev" bs=1 count=4 2>/dev/null | hexdump -ve '1/1 "%02x"')" = "27051956" ] || return 1
+	ksz=$(dd if="$dev" bs=1 skip=64 count=4 2>/dev/null | hexdump -ve '1/1 "%02x"')
+	base=$((0x48 + 0x$ksz))
+	for o in 0 4 8 12 16 20 24 28 32 36 40 44 48 52 56 60 64; do
+		[ "$(dd if="$dev" bs=1 skip=$((base + o)) count=4 2>/dev/null)" = "hsqs" ] && { echo $((base + o)); return 0; }
+	done
+	return 1
+}
+
+mount_stock() {
+	[ -x "$ROOT/bin/sequansd" ] && return 0
+	local mtd blk off loop
+	mtd=$(grep '"Kernel2"' /proc/mtd | cut -d: -f1)
+	[ -n "$mtd" ] || { log "Kernel2 partition not found"; return 1; }
+	blk=/dev/mtdblock${mtd#mtd}
+	off=$(squash_offset "/dev/$mtd")
+	[ -n "$off" ] || { log "stock firmware not found in Kernel2"; return 1; }
+	loop=$(losetup -r -o "$off" -f --show "$blk") || { log "losetup failed"; return 1; }
+	echo "$loop" > $LOOPF
+	mkdir -p $ROOT
+	mount -t squashfs -o ro "$loop" $ROOT || { log "mount of stock rootfs failed"; losetup -d "$loop"; return 1; }
+	[ -f $ROOT/usr/firmware/sequans/default.fw ] || log "warning: default.fw not present in the stock rootfs"
+	mount -t tmpfs tmpfs $ROOT/tmp
+	mount -t tmpfs tmpfs $ROOT/var
+	mkdir -p $ROOT/var/run $ROOT/var/log
+	local m
+	for m in proc sys dev dev/pts; do mount --bind /$m $ROOT/$m; done
+}
+
+umount_stock() {
+	local m n
+	# unmount everything under $ROOT, including repeated mounts, deepest first
+	for n in 1 2 3; do
+		for m in $(grep " $(readlink -f $ROOT)" /proc/mounts | cut -d' ' -f2 | sort -r); do
+			umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null
+		done
+	done
+	[ -f $LOOPF ] && losetup -d "$(cat $LOOPF)" 2>/dev/null
+	rm -f $LOOPF
+}
+
+write_xml() {
+	cat > $ROOT/tmp/sequansd.xml <<'EOF'
+<?xml version="1.0" ?>
+<sequansd>
+<ffh><repository>/usr/firmware/sequans</repository></ffh>
+<provisioning><mode>xml</mode></provisioning>
+<server><ip>127.0.0.1</ip><port>7772</port><host></host><maxClients>10</maxClients></server>
+<debug><logfile>/tmp/sqdbg.txt</logfile><crashLog>/tmp/sqcrash.txt</crashLog><loglevel>config</loglevel><maxLogfileSize>200000</maxLogfileSize></debug>
+</sequansd>
+EOF
+}
+
+at_cmd() {
+	# print the responses; wait up to a few seconds per command.
+	# flock: there is a single AT port, so concurrent callers (ltesignal, the
+	# LuCI page, the diagnostics) are serialized, otherwise the responses would
+	# get mixed on the ttyACM.
+	local TTY
+	TTY=$(find_tty) && [ -c "$TTY" ] || return 1
+	(
+		flock -x 9 || exit 1
+		stty -F "$TTY" 115200 raw -echo 2>/dev/null || exit 1
+		# response-driven read: send a command and read until "OK"/"ERROR"
+		# arrives (or AT_TMO expires). No background 'cat': this way no stuck
+		# processes pile up and saturate the CPU, and we return as soon as the
+		# response is complete instead of waiting a fixed delay.
+		exec 8<>"$TTY" || exit 1
+		local c line dl
+		for c in "$@"; do
+			printf '%s\r' "$c" >&8
+			dl=$(( $(date +%s) + ${AT_TMO:-6} ))
+			while [ "$(date +%s)" -lt "$dl" ]; do
+				IFS= read -r -t 1 line <&8 || continue
+				line=$(printf '%s' "$line" | tr -d '\r')
+				[ -z "$line" ] && continue
+				printf '%s\n' "$line"
+				case "$line" in OK|ERROR|*ERROR*) break ;; esac
+			done
+		done
+		exec 8>&-
+	) 9>/var/lock/sequans-at
+}
+
+wait_at() {
+	# loading the firmware can take up to a few minutes
+	local end=$(( $(date +%s) + 240 ))
+	while [ "$(date +%s)" -lt $end ]; do
+		at_cmd AT 2>/dev/null | grep -q '^OK' && return 0
+		sleep 2
+	done
+	return 1
+}
+
+do_start() {
+	[ -w $PWR ] || { log "GPIO lte-power not available"; return 1; }
+	# sequansd must be started BEFORE powering the module: it only reacts to
+	# interfaces that appear after it starts (otherwise a module restart cycle
+	# is lost, about 2 minutes)
+	mount_stock || return 1
+	if ! [ -f $PIDF ] || ! kill -0 "$(cat $PIDF)" 2>/dev/null; then
+		write_xml
+		start-stop-daemon -S -b -m -p $PIDF -x /usr/sbin/chroot -- \
+			$ROOT /bin/sequansd -f -l /tmp/sq.log /tmp/sequansd.xml
+		sleep 3
+	fi
+	# while the firmware loads the module reconnects several times: the
+	# interface must be brought up again each time
+	[ -f $UPPID ] && kill -0 "$(cat $UPPID)" 2>/dev/null || \
+		start-stop-daemon -S -b -m -p $UPPID -x /usr/sbin/sequans-lte -- keepup
+	echo 1 > $PWR
+	local ifn end=$(( $(date +%s) + 60 ))
+	while ! ifn=$(find_if); do
+		[ "$(date +%s)" -lt $end ] || { log "module did not enumerate"; return 1; }
+		sleep 1
+	done
+	ip link set "$ifn" up
+	# insmod (not modprobe): OpenWrt's modprobe does not pass the parameters.
+	# kthp re-attaches by itself on every reconnect (notifier by name)
+	grep -q '^kthp ' /proc/modules || insmod kthp ethdev="$ifn" || { log "kthp not loaded"; return 1; }
+	# sequansd only notices the module when the interface disappears and
+	# reappears: we make it reappear right away (unbind/bind of cdc_ether),
+	# instead of waiting for the automatic module restart after ~60 s
+	sleep 2
+	local usbif
+	usbif=$(basename "$(readlink -f /sys/class/net/$ifn/device)")
+	if [ -n "$usbif" ] && [ -e /sys/bus/usb/drivers/cdc_ether/$usbif ]; then
+		echo "$usbif" > /sys/bus/usb/drivers/cdc_ether/unbind
+		sleep 2
+		echo "$usbif" > /sys/bus/usb/drivers/cdc_ether/bind
+	fi
+	wait_at || { log "the module does not respond to AT commands"; return 1; }
+	log "module ready on $(find_if)"
+}
+
+do_stop() {
+	[ -f $PIDF ] && start-stop-daemon -K -p $PIDF -s TERM 2>/dev/null
+	rm -f $PIDF
+	[ -f $UPPID ] && start-stop-daemon -K -p $UPPID 2>/dev/null
+	rm -f $UPPID
+	sleep 1
+	umount_stock
+	rmmod kthp 2>/dev/null
+	[ -w $PWR ] && echo 0 > $PWR
+	log "module powered off"
+}
+
+# cell scan (detection only, no writes): starts scanCell on the given bands,
+# waits, prints the table of detected cells, then stops.
+# usage: sequans-lte cells [bands] [bandwidths] [wait_s]
+do_cells() {
+	local bands="${1:-42,43}" bw="${2:-20,10}" wait="${3:-6}"
+	at_cmd "AT!=\"scanCell 1 $bands $bw\"" >/dev/null
+	sleep "$wait"
+	at_cmd 'AT!="showDetectedCell"'
+	at_cmd 'AT!="scanCell 0"' >/dev/null
+}
+
+do_status() {
+	echo "power=$(cat $PWR 2>/dev/null)"
+	echo "ifname=$(find_if)"
+	echo "at_port=$(find_tty)"
+	echo "firmware_stock=$( [ -f $ROOT/usr/firmware/sequans/default.fw ] && echo mounted || echo no)"
+	echo "sequansd=$( [ -f $PIDF ] && kill -0 "$(cat $PIDF)" 2>/dev/null && echo running || echo stopped)"
+}
+
+case "$1" in
+	start) do_start ;;
+	stop) do_stop ;;
+	status) do_status ;;
+	ifname) find_if ;;
+	keepup) while :; do i=$(find_if) && ip link set "$i" up 2>/dev/null; sleep 1; done ;;
+	at) shift; at_cmd "$@" ;;
+	cells) shift; do_cells "$@" ;;
+	*) echo "usage: $0 start|stop|status|ifname|cells|at <cmd>..."; exit 1 ;;
+esac

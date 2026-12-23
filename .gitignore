@@ -1,0 +1,11 @@
+# build output / artifacts
+/bin/
+tools/images/
+tools/dumps/
+*.log
+
+# editor / OS cruft
+*.swp
+*~
+.DS_Store
+Thumbs.db

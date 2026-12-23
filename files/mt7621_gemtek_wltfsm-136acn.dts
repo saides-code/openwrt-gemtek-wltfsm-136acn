@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+
+#include "mt7621.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/*
+ * Gemtek WLTFSM-136ACN (sold by Linkem as an LTE CPE).
+ *
+ * Same base platform as the already-supported Gemtek WVRTM-127ACN/130ACN:
+ *   SoC   MT7621AT, 128 MB DDR2, 128 MB NAND (Macronix, page 2048 / oob 64)
+ *   WiFi  MT7612E (5 GHz, pcie0) + MT7603E (2.4 GHz, pcie1)
+ *   LTE   Sequans SQN3220 module ("WLTMS-110") on USB, powered by GPIO 23
+ *
+ * Differences from the WVRTM:
+ *   - LEDs driven by direct GPIOs (not by the 74HC595 SPI expander)
+ *   - presence of the LTE module (xhci + power-on gpio)
+ *
+ * RF calibration and MAC live in the "factory" partition at the same offsets
+ * as the WVRTM (verified on the dump: 0x7603@0x0, 0x7662@0x8000,
+ * MAC at 0x4/0x8004/0xe000), so they are read via nvmem from each unit's
+ * flash: no device-specific data in this file.
+ */
+
+/ {
+	compatible = "gemtek,wltfsm-136acn", "mediatek,mt7621-soc";
+	model = "Gemtek WLTFSM-136ACN";
+
+	aliases {
+		led-boot = &led_mobile;
+		led-failsafe = &led_mobile;
+		led-running = &led_mobile;
+		led-upgrade = &led_mobile;
+		label-mac-device = &gmac0;
+	};
+
+	chosen {
+		bootargs-override = "console=ttyS0,115200n1";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x8000000>;
+	};
+
+	ubi-concat {
+		compatible = "mtd-concat";
+		/* Kernel2 (ubiconcat1) excluded: kept as stock fallback and source of default.fw */
+		devices = <&ubiconcat0 &ubiconcat2 &ubiconcat3>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "ubi";
+				reg = <0x0 0x5380000>;
+			};
+		};
+	};
+
+	/*
+	 * LTE module power-on: GPIO 23, active high. Exported in /sys/class/gpio
+	 * so that user space can power the radio on/off (the module firmware must
+	 * be loaded by the host, see kmod-kthp).
+	 */
+	gpio-export {
+		compatible = "gpio-export";
+
+		lte-power {
+			gpio-export,name = "lte-power";
+			gpio-export,output = <0>;
+			gpios = <&gpio 23 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	/* Buttons verified live: 1 at rest, 0 when pressed */
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "reset";
+			gpios = <&gpio 22 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+		};
+
+		button-wps {
+			label = "wps";
+			gpios = <&gpio 25 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+		};
+	};
+
+	/*
+	 * Mobile signal indicator on the front lightpipe, mapped live: a two-color
+	 * antenna icon (blue+red) and four digits 1..4 (digit "1" two-color, the
+	 * others blue only). GPIO 27..33, active low (brightness 1 = on, verified
+	 * live). Driven by user space (the `ltesignal` LTE signal daemon, plain
+	 * on/off): the blue/red color of the antenna and of digit "1" conveys
+	 * good/weak state. Power and "4g" are not on SoC GPIOs (74HC164 register
+	 * on the Sequans module side) and are not exposed here.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_mobile: led-mobile-blue {
+			gpios = <&gpio 27 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_MOBILE;
+		};
+
+		led-mobile-red {
+			gpios = <&gpio 28 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_MOBILE;
+		};
+
+		led-signal1-blue {
+			gpios = <&gpio 29 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_BLUE>;
+			function = "signal";
+			function-enumerator = <1>;
+		};
+
+		led-signal1-red {
+			gpios = <&gpio 30 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_RED>;
+			function = "signal";
+			function-enumerator = <1>;
+		};
+
+		led-signal2-blue {
+			gpios = <&gpio 31 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_BLUE>;
+			function = "signal";
+			function-enumerator = <2>;
+		};
+
+		led-signal3-blue {
+			gpios = <&gpio 32 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_BLUE>;
+			function = "signal";
+			function-enumerator = <3>;
+		};
+
+		led-signal4-blue {
+			gpios = <&gpio 33 GPIO_ACTIVE_LOW>;
+			color = <LED_COLOR_ID_BLUE>;
+			function = "signal";
+			function-enumerator = <4>;
+		};
+	};
+};
+
+&ethernet {
+	pinctrl-0 = <&mdio_pins>, <&rgmii1_pins>;
+};
+
+&gmac0 {
+	nvmem-cells = <&macaddr_factory_e000>;
+	nvmem-cell-names = "mac-address";
+};
+
+&nand {
+	status = "okay";
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "u-boot";
+			reg = <0x0 0x100000>;
+			read-only;
+		};
+
+		partition@100000 {
+			label = "u-boot2";
+			reg = <0x100000 0x100000>;
+			read-only;
+		};
+
+		partition@200000 {
+			label = "factory";
+			reg = <0x200000 0x100000>;
+			read-only;
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				/* MT7603: the driver wants 1024 bytes (MT7603_EEPROM_SIZE); with 0x200
+				 * it discards the calibration and 2.4 GHz receives almost nothing */
+				eeprom_factory_0: eeprom@0 {
+					reg = <0x0 0x400>;
+				};
+
+				macaddr_factory_4: macaddr@4 {
+					reg = <0x4 0x6>;
+				};
+
+				eeprom_factory_8000: eeprom@8000 {
+					reg = <0x8000 0x200>;
+				};
+
+				macaddr_factory_e000: macaddr@e000 {
+					reg = <0xe000 0x6>;
+				};
+			};
+		};
+
+		/*
+		 * Redundant U-Boot env (CRC32 + incremental flag). Writable: the
+		 * dual-bank sysupgrade runs `fw_setenv mtddevnum 5` to point the
+		 * bootloader at OpenWrt. If marked read-only, fw_setenv fails with
+		 * EACCES and the flash aborts (verified live).
+		 */
+		partition@300000 {
+			label = "u-boot-env";
+			reg = <0x300000 0x280000>;
+		};
+
+		partition@580000 {
+			label = "u-boot-env2";
+			reg = <0x580000 0x280000>;
+		};
+
+		/*
+		 * Stock keeps two kernel banks (0x800000 and 0x2800000) for web
+		 * rollback. OpenWrt boots from the first (Ralink U-Boot loads the
+		 * kernel from the start of the "firmware" partition, 0x800000) and
+		 * reuses the second bank as data space, concatenating it into UBI
+		 * together with the two Storage partitions. Same scheme as the WVRTM.
+		 */
+		partition@800000 {
+			label = "firmware";
+			reg = <0x800000 0x2000000>;
+
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "kernel";
+				reg = <0x0 0x400000>;
+			};
+
+			ubiconcat0: partition@400000 {
+				label = "ubiconcat0";
+				reg = <0x400000 0x1c00000>;
+			};
+		};
+
+		/* bootloader image2 (mtddevnum=6): stock firmware, never written */
+		partition@2800000 {
+			label = "Kernel2";
+			reg = <0x2800000 0x2000000>;
+			read-only;
+		};
+
+		ubiconcat2: partition@4800000 {
+			label = "Storage1";
+			reg = <0x4800000 0x1c00000>;
+		};
+
+		ubiconcat3: partition@6400000 {
+			label = "Storage2";
+			reg = <0x6400000 0x1b80000>;
+		};
+	};
+};
+
+&pcie {
+	status = "okay";
+};
+
+/* pcie0 = MT7612E (5 GHz) */
+&pcie0 {
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		nvmem-cells = <&eeprom_factory_8000>;
+		nvmem-cell-names = "eeprom";
+		ieee80211-freq-limit = <5000000 6000000>;
+	};
+};
+
+/* pcie1 = MT7603E (2.4 GHz) */
+&pcie1 {
+	wifi@0,0 {
+		compatible = "mediatek,mt76";
+		reg = <0x0000 0 0 0 0>;
+		nvmem-cells = <&eeprom_factory_0>, <&macaddr_factory_4>;
+		nvmem-cell-names = "eeprom", "mac-address";
+		ieee80211-freq-limit = <2400000 2500000>;
+	};
+};
+
+/* GPIOs for LEDs (27-33), LTE power-on (23), reset (22) and WPS (25) buttons */
+&state_default {
+	gpio {
+		groups = "rgmii2", "uart3";
+		function = "gpio";
+	};
+};
+
+&sdhci {
+	status = "okay";
+};
+
+/* USB port of the LTE module */
+&xhci {
+	status = "okay";
+};
+
+&switch0 {
+	ports {
+		/*
+		 * Only ports 3 and 4 are wired to the two (unlabeled) RJ45 jacks.
+		 * Ports 0-2 are not connected and stay disabled. In stock both are
+		 * LAN (the WAN is the LTE module).
+		 */
+		port@3 {
+			status = "okay";
+			label = "lan1";
+		};
+
+		port@4 {
+			status = "okay";
+			label = "lan2";
+		};
+	};
+};

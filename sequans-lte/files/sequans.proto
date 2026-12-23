@@ -1,0 +1,57 @@
+#!/bin/sh
+# netifd protocol "sequans": Sequans LTE module of the Gemtek WLTFSM-136ACN.
+# Interface disabled = module not powered and firmware not loaded.
+
+[ -n "$INCLUDE_ONLY" ] || {
+	. /lib/functions.sh
+	. ../netifd-proto.sh
+	init_proto "$@"
+}
+
+proto_sequans_init_config() {
+	available=1
+	no_device=1
+	proto_config_add_string apn
+	proto_config_add_string pdptype
+	proto_config_add_string pincode
+	proto_config_add_defaults
+}
+
+proto_sequans_setup() {
+	local interface="$1"
+	local apn pdptype pincode ifname
+	json_get_vars apn pdptype pincode
+
+	/usr/sbin/sequans-lte start || {
+		proto_notify_error "$interface" MODEM_START_FAILED
+		proto_block_restart "$interface"
+		return 1
+	}
+	ifname=$(/usr/sbin/sequans-lte ifname)
+
+	[ -n "$pincode" ] && /usr/sbin/sequans-lte at "AT+CPIN=\"$pincode\"" >/dev/null
+	[ -n "$apn" ] && /usr/sbin/sequans-lte at "AT+CGDCONT=1,\"${pdptype:-IP}\",\"$apn\"" >/dev/null
+	# TODO: band selection (B42/B43) - Sequans command to be verified live
+	/usr/sbin/sequans-lte at "AT+CFUN=1" >/dev/null
+
+	proto_init_update "$ifname" 1
+	proto_send_update "$interface"
+
+	# address via DHCP on the module's cdc_ether interface
+	json_init
+	json_add_string name "${interface}_4"
+	json_add_string ifname "@$interface"
+	json_add_string proto dhcp
+	proto_add_dynamic_defaults
+	json_close_object
+	ubus call network add_dynamic "$(json_dump)"
+}
+
+proto_sequans_teardown() {
+	local interface="$1"
+	/usr/sbin/sequans-lte stop
+	proto_init_update "*" 0
+	proto_send_update "$interface"
+}
+
+[ -n "$INCLUDE_ONLY" ] || add_protocol sequans

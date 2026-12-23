@@ -1,0 +1,14 @@
+{
+	"admin/system/ltesignal": {
+		"title": "LTE signal LEDs",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "ltesignal/config"
+		},
+		"depends": {
+			"acl": [ "luci-app-ltesignal" ],
+			"uci": { "ltesignal": true }
+		}
+	}
+}

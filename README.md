@@ -1,0 +1,78 @@
+# OpenWrt for the Gemtek WLTFSM-136ACN
+
+OpenWrt device support and optional LTE/RF packages for the Gemtek
+**WLTFSM-136ACN**, an LTE CPE sold in Italy by Linkem. Under the plastic it is a
+standard MediaTek **MT7621AT** router (128 MB RAM, 128 MB NAND, dual-band `mt76`
+Wi-Fi) built on the same base board as the already-supported Gemtek
+WVRTM-127ACN / WVRTM-130ACN, with a **Sequans SQN3220** 3.5 GHz LTE modem on an
+internal USB bus.
+
+Once the LTE service was retired these units became ordinary MT7621 routers.
+This port makes them run mainline OpenWrt as a dual-band router, and adds
+optional packages that use the LTE modem as an RF diagnostic instrument.
+
+## Contents
+
+```
+files/                      device support (candidate for the OpenWrt tree)
+  mt7621_gemtek_wltfsm-136acn.dts   device tree
+  mt7621.mk.snippet                 Device block for target/.../image/mt7621.mk
+build.sh                    build helper (applies the above to an OpenWrt checkout)
+
+kthp/                       GPL re-impl. of the Sequans THP host driver (kmod-kthp)
+sequans-lte/                LTE control + netifd proto (sequans-lte, luci-proto-sequans)
+ltesignal/                  LTE signal -> front-panel LEDs (ltesignal, luci-app-ltesignal)
+luci-app-rfanalyzer/        RF Analysis page (LTE spectrum/PHY/cells + Wi-Fi survey)
+tools/                      optional flashing helpers (TFTP server, UART boot)
+docs/                       guides (install, UART, hardware)
+LICENSE                     GPL-2.0
+```
+
+Documentation is in [`docs/`](docs/):
+[INSTALL](docs/INSTALL.md) (build + flash), [UART](docs/UART.md) (serial
+console) and [HARDWARE](docs/HARDWARE.md) (chips, reverse-engineering, LTE
+bands). Optional flashing helpers are in [`tools/`](tools/).
+
+## Build
+
+You need an OpenWrt source checkout (24.10 or later) with its feeds installed:
+
+```sh
+git clone https://git.openwrt.org/openwrt/openwrt.git
+cd openwrt && git checkout v24.10.2
+./scripts/feeds update -a && ./scripts/feeds install -a
+```
+
+Then build the full image (device support + optional LTE/RF packages):
+
+```sh
+OPENWRT=/path/to/openwrt ./build.sh
+```
+
+`build.sh` applies the device tree, the `mt7621.mk` Device block, the
+`board.d` / sysupgrade / `uboot-envtools` entries, enables the device profile
+and the required kernel options, selects the packages, and runs `make`. Output
+images are in `$OPENWRT/bin/targets/ramips/mt7621/`:
+
+- `...-initramfs-kernel.bin` - boots in RAM (safe first try).
+- `...-squashfs-sysupgrade.bin` - writes to NAND.
+
+For a plain, upstream-style image (no LTE/RF applications) apply only the device
+files (`build.sh` steps 1-2 and 4) and skip the package steps. See
+[INSTALL.md](docs/INSTALL.md) for a full build-and-flash walkthrough and
+[UART.md](docs/UART.md) for the serial console that every install needs.
+
+## Publication scope
+
+- **Upstream (OpenWrt tree):** the device support in `files/` only - vanilla, no
+  custom applications and no LTE (the Sequans modem depends on proprietary
+  firmware and cannot be upstreamed).
+- **Community feed:** the four optional GPL packages above.
+
+The proprietary Sequans firmware (`default.fw`) and daemon (`sequansd`) are
+**never redistributed**; `sequans-lte` reads them read-only at runtime from the
+device's own stock `Kernel2` NAND bank. See [HARDWARE.md](docs/HARDWARE.md) section 6.
+
+## License
+
+GPL-2.0, matching OpenWrt and LuCI. Each package carries its own license header.

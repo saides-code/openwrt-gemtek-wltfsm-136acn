@@ -1,0 +1,15 @@
+{
+	"luci-app-rfanalyzer": {
+		"description": "RF Analysis: LTE spectrum/signal (Sequans 3.5 GHz) and WiFi scan",
+		"read": {
+			"ubus": {
+				"luci.rfanalyzer": [ "lte_status", "lte_phy", "lte_fft", "wifi_status", "wifi_scan", "wifi_survey", "wifi_radio", "wifi_live" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.rfanalyzer": [ "lte_cells", "lte_freeze", "lte_unlock" ]
+			}
+		}
+	}
+}

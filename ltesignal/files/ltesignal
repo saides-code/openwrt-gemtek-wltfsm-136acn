@@ -1,0 +1,99 @@
+#!/bin/sh
+# ltesignal: drives the 7 signal LEDs (antenna + bars 1..4) based on the LTE
+# module registration and RSRP level. Writes the LED brightness directly
+# (plain on/off): no smoothing engine. LED assignment and thresholds all come
+# from UCI (/etc/config/ltesignal).
+#
+# Metrics via standard 3GPP AT commands (verified live):
+#   AT+CEREG?  -> registration state (+CEREG: n,stat)
+#   AT+CESQ    -> RSRP index (6th field): 0..97 -> -140..-43 dBm, 255 = unknown
+
+. /lib/functions.sh
+
+LEDBASE=/sys/class/leds
+
+# defaults (overridable from UCI)
+POLL=5
+RSRP_B1=-115; RSRP_B2=-105; RSRP_B3=-95; RSRP_B4=-85
+RSRP_GOOD=-100
+A_BLUE=blue:mobile; A_RED=red:mobile
+B1=blue:signal-1; B1W=red:signal-1
+B2=blue:signal-2; B3=blue:signal-3; B4=blue:signal-4
+CEREG_CMD="AT+CEREG?"; CESQ_CMD="AT+CESQ"
+
+load_cfg() {
+	config_load ltesignal
+	config_get POLL global poll_interval 5
+	config_get RSRP_B1 global rsrp_bar1 -115
+	config_get RSRP_B2 global rsrp_bar2 -105
+	config_get RSRP_B3 global rsrp_bar3 -95
+	config_get RSRP_B4 global rsrp_bar4 -85
+	config_get RSRP_GOOD global rsrp_good -100
+	config_get A_BLUE global antenna_blue blue:mobile
+	config_get A_RED global antenna_red red:mobile
+	config_get B1 global bar1 blue:signal-1
+	config_get B1W global bar1_weak red:signal-1
+	config_get B2 global bar2 blue:signal-2
+	config_get B3 global bar3 blue:signal-3
+	config_get B4 global bar4 blue:signal-4
+	config_get CEREG_CMD global cereg_cmd "AT+CEREG?"
+	config_get CESQ_CMD global cesq_cmd "AT+CESQ"
+}
+
+# write the brightness (0/1) directly to the LED class device
+set_led() { [ -n "$1" ] && [ -w "$LEDBASE/$1/brightness" ] && echo "$2" > "$LEDBASE/$1/brightness" 2>/dev/null; }
+# take control of the LED (no kernel trigger interfering)
+take_led() { [ -n "$1" ] && [ -w "$LEDBASE/$1/trigger" ] && echo none > "$LEDBASE/$1/trigger" 2>/dev/null; }
+
+LEDS=
+all_off() { for n in $LEDS; do set_led "$n" 0; done; }
+
+parse_cereg() { echo "$1" | sed -n 's/.*+CEREG:[ ]*//p' | head -1 | cut -d, -f2 | tr -dc '0-9'; }
+parse_rsrp_idx() { echo "$1" | sed -n 's/.*+CESQ:[ ]*//p' | head -1 | cut -d, -f6 | tr -dc '0-9'; }
+
+update() {
+	local at stat idx rsrp
+	at=$(sequans-lte at "$CEREG_CMD" "$CESQ_CMD" 2>/dev/null)
+	if [ -z "$at" ]; then all_off; return; fi
+
+	stat=$(parse_cereg "$at"); [ -n "$stat" ] || stat=0
+	idx=$(parse_rsrp_idx "$at")
+	if [ -z "$idx" ] || [ "$idx" -ge 255 ] 2>/dev/null; then rsrp=-999; else rsrp=$((-140 + idx)); fi
+
+	# not registered (stat != 1 and != 5): antenna red, bars off
+	if [ "$stat" != 1 ] && [ "$stat" != 5 ]; then
+		set_led "$A_BLUE" 0; set_led "$A_RED" 1
+		for n in "$B1" "$B1W" "$B2" "$B3" "$B4"; do set_led "$n" 0; done
+		return
+	fi
+
+	# registered: antenna blue if good, red if weak
+	if [ "$rsrp" != -999 ] && [ "$rsrp" -ge "$RSRP_GOOD" ]; then
+		set_led "$A_BLUE" 1; set_led "$A_RED" 0
+	else
+		set_led "$A_BLUE" 0; set_led "$A_RED" 1
+	fi
+
+	# bars at increasing thresholds; bar "1" has the red variant at minimum signal
+	local on1=0 on2=0 on3=0 on4=0 weak1=0
+	if [ "$rsrp" != -999 ]; then
+		if [ "$rsrp" -ge "$RSRP_B1" ]; then on1=1; else weak1=1; fi
+		[ "$rsrp" -ge "$RSRP_B2" ] && on2=1
+		[ "$rsrp" -ge "$RSRP_B3" ] && on3=1
+		[ "$rsrp" -ge "$RSRP_B4" ] && on4=1
+	else
+		weak1=1
+	fi
+	set_led "$B1" "$on1"; set_led "$B1W" "$weak1"
+	set_led "$B2" "$on2"; set_led "$B3" "$on3"; set_led "$B4" "$on4"
+}
+
+load_cfg
+LEDS="$A_BLUE $A_RED $B1 $B1W $B2 $B3 $B4"
+for n in $LEDS; do take_led "$n"; set_led "$n" 0; done
+trap 'all_off; exit 0' TERM INT
+
+while :; do
+	update
+	sleep "$POLL"
+done

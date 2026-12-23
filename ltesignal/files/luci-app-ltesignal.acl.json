@@ -1,0 +1,14 @@
+{
+	"luci-app-ltesignal": {
+		"description": "Grant access to the LTE signal LED meter configuration",
+		"read": {
+			"uci": [ "ltesignal" ],
+			"file": {
+				"/sys/class/leds": [ "list" ]
+			}
+		},
+		"write": {
+			"uci": [ "ltesignal" ]
+		}
+	}
+}
