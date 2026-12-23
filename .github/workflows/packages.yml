@@ -22,9 +22,15 @@ jobs:
           # ramips/mt7621 on OpenWrt 24.10.2
           - mipsel_24kc-24.10.2
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # actions/checkout cannot fetch a SHA-256 object-format repository: it runs
+      # `git init` (SHA-1 by default) and the fetch then fails with
+      # "mismatched algorithms: client sha1; server sha256". Clone manually -
+      # `git clone` adopts the server's object format automatically.
+      - name: Checkout (SHA-256 repo)
+        run: |
+          git clone --no-tags "https://github.com/${{ github.repository }}.git" .
+          git checkout -q "${{ github.sha }}" 2>/dev/null || true
+          rm -rf .git
 
       - name: Build packages (OpenWrt SDK)
         uses: openwrt/gh-action-sdk@main
