@@ -90,6 +90,23 @@ These packages are only useful on this device: they drive the internal Sequans
 module, whose proprietary firmware stays on the stock NAND bank and is never
 redistributed. `kmod-kthp` is a kernel module, built against your target kernel.
 
+The feed contains sources, not a binary repository: the packages have to be
+compiled into an image. The LTE daemon also needs a kernel built with
+`CONFIG_MIPS_FP_SUPPORT=y`, which `build.sh` sets and official OpenWrt kernels
+do not have.
+
+### Which image should I use?
+
+- **Just a router:** plain OpenWrt with the device support in `files/`.
+- **Router plus LTE/RF tools:** the images from the
+  [releases](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/releases),
+  which include LuCI and all the packages.
+
+> **Kernel modules on the release images:** `opkg` cannot install `kmod-*`
+> packages from the official OpenWrt servers, because these images use a
+> slightly different kernel configuration. Other packages install normally. If
+> you need another kernel module, build your own image with `build.sh`.
+
 ## Publication scope
 
 - **Upstream (OpenWrt tree):** the device support in `files/` only - vanilla, no
