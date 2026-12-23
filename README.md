@@ -62,6 +62,28 @@ files (`build.sh` steps 1-2 and 4) and skip the package steps. See
 [INSTALL.md](docs/INSTALL.md) for a full build-and-flash walkthrough and
 [UART.md](docs/UART.md) for the serial console that every install needs.
 
+## Use as an OpenWrt feed
+
+To build the optional LTE/RF packages into your own OpenWrt image, add this
+repository as a package feed. In your OpenWrt checkout, append to `feeds.conf`
+(copy `feeds.conf.default` first if you have no `feeds.conf`):
+
+```
+src-git linkem https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn.git
+```
+
+Then:
+
+```sh
+./scripts/feeds update linkem
+./scripts/feeds install -a -p linkem
+make menuconfig    # select the packages under LuCI / Network / Kernel modules
+```
+
+These packages are only useful on this device: they drive the internal Sequans
+module, whose proprietary firmware stays on the stock NAND bank and is never
+redistributed. `kmod-kthp` is a kernel module, built against your target kernel.
+
 ## Publication scope
 
 - **Upstream (OpenWrt tree):** the device support in `files/` only - vanilla, no

@@ -1,0 +1,41 @@
+name: Build packages
+
+# Builds the userspace / LuCI packages of this feed with the official OpenWrt
+# SDK and uploads the resulting .ipk as a downloadable artifact. This validates
+# that the packages still build. kmod-kthp is a kernel module (needs a kernel
+# build) and is covered by build.sh instead, so it is not built here.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          # ramips/mt7621 on OpenWrt 24.10.2
+          - mipsel_24kc-24.10.2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build packages (OpenWrt SDK)
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ matrix.arch }}
+          FEEDNAME: linkem
+          PACKAGES: sequans-lte luci-proto-sequans ltesignal luci-app-ltesignal luci-app-rfanalyzer
+          INDEX: 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: bin/packages/**/*.ipk
+          if-no-files-found: warn
