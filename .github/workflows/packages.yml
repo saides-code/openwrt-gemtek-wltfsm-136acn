@@ -1,15 +1,16 @@
 name: Build packages
 
-# Builds the userspace / LuCI packages of this feed with the official OpenWrt
-# SDK and uploads the resulting .ipk as a downloadable artifact. This validates
-# that the packages still build. kmod-kthp is a kernel module (needs a kernel
-# build) and is covered by build.sh instead, so it is not built here.
+# Builds the packages of this feed with the official OpenWrt SDK and uploads
+# the resulting .ipk files as an artifact.
 
 on:
   push:
     branches: [ main ]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -22,26 +23,29 @@ jobs:
           # ramips/mt7621 on OpenWrt 24.10.2
           - mipsel_24kc-24.10.2
     steps:
-      # actions/checkout cannot fetch a SHA-256 object-format repository: it runs
-      # `git init` (SHA-1 by default) and the fetch then fails with
-      # "mismatched algorithms: client sha1; server sha256". Clone manually -
-      # `git clone` adopts the server's object format automatically.
+      # actions/checkout cannot fetch this repository because it uses the
+      # SHA-256 object format ("mismatched algorithms: client sha1; server
+      # sha256"). `git clone` adopts the server's format. Keep .git in place:
+      # the SDK action runs `git diff` on the feed to check init scripts.
       - name: Checkout (SHA-256 repo)
         run: |
-          git clone --no-tags "https://github.com/${{ github.repository }}.git" .
-          git checkout -q "${{ github.sha }}" 2>/dev/null || true
-          rm -rf .git
+          git clone --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" .
+          git fetch origin "${GITHUB_REF}"
+          git checkout --detach FETCH_HEAD
 
+      # PACKAGES takes source package names (one per Makefile). The LuCI
+      # subpackages and kmod-kthp are built along with them.
       - name: Build packages (OpenWrt SDK)
         uses: openwrt/gh-action-sdk@main
         env:
           ARCH: ${{ matrix.arch }}
           FEEDNAME: linkem
-          PACKAGES: sequans-lte luci-proto-sequans ltesignal luci-app-ltesignal luci-app-rfanalyzer
-          INDEX: 1
+          PACKAGES: kthp sequans-lte ltesignal luci-app-rfanalyzer
 
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.arch }}
-          path: bin/packages/**/*.ipk
-          if-no-files-found: warn
+          path: |
+            bin/packages/*/linkem/*.ipk
+            bin/targets/**/kmod-kthp*.ipk
+          if-no-files-found: error

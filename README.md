@@ -1,5 +1,11 @@
 # OpenWrt for the Gemtek WLTFSM-136ACN
 
+[![Build packages](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/actions/workflows/packages.yml/badge.svg?branch=main)](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/actions/workflows/packages.yml)
+[![Release](https://img.shields.io/github/v/release/saides-code/openwrt-gemtek-wltfsm-136acn)](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/releases/latest)
+[![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
+![OpenWrt 24.10.2](https://img.shields.io/badge/OpenWrt-24.10.2-00B5E2?logo=openwrt&logoColor=white)
+![Target: ramips/mt7621](https://img.shields.io/badge/target-ramips%2Fmt7621-lightgrey)
+
 OpenWrt device support and optional LTE/RF packages for the Gemtek
 **WLTFSM-136ACN**, an LTE CPE sold in Italy by Linkem. Under the plastic it is a
 standard MediaTek **MT7621AT** router (128 MB RAM, 128 MB NAND, dual-band `mt76`

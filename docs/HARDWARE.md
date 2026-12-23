@@ -35,7 +35,7 @@ slot.
 
 ## 2. SoC, RAM and storage
 
-Standard MT7621 platform, identical to the WVRTM twins, so the MT7621 support
+Standard MT7621 platform, closely related to the WVRTM models, so the MT7621 support
 already in OpenWrt applies directly. The NAND is a 128 MB Macronix part with
 the usual 2048/64 geometry; its partition layout (section 9) is byte-for-byte
 the same as the WVRTM except for how the large `firmware` region is used.
@@ -65,11 +65,12 @@ is hardcoded in the device tree, so the same image is correct on every unit:
 | `macaddr_factory_e000` | 0xe000 | device/label MAC |
 
 > **Reverse-engineering fix.** The MT7603E cell must be **1024 bytes**
-> (`MT7603_EEPROM_SIZE`). The WVRTM device trees declare it as 0x200; `mt76`
+> (`MT7603_EEPROM_SIZE`). The upstream WVRTM-127ACN declares it as 0x200; `mt76`
 > rejects a short cell (`retlen < len`, `-EINVAL`) and silently runs the 2.4
 > GHz radio **without calibration** - the EEPROM reads all `0xFF` in debugfs
 > and the radio receives almost nothing. This port uses `0x400`, which fixes
-> 2.4 GHz reception. The same bug very likely affects the upstream WVRTM dtsi.
+> 2.4 GHz reception. The WVRTM-127ACN is probably affected too (reported, not
+> tested on that device); the WVRTM-130ACN uses a different radio and is not.
 
 ---
 
