@@ -61,7 +61,7 @@ grep -q "gemtek,wltfsm-136acn" "$NET" || sed -i '0,/^\tasiarf,ap7621-nv1|\\$/s//
 
 # the bootloader boots the bank set by mtddevnum: 5 = firmware (OpenWrt), 6 = Kernel2 (stock)
 UP=target/linux/ramips/mt7621/base-files/lib/upgrade/platform.sh
-grep -q "gemtek,wltfsm-136acn" "$UP" || sed -i '0,/^\tzyxel,lte3301-plus|\\$/s//\tgemtek,wltfsm-136acn)\n\t\tfw_setenv mtddevnum 5 || exit 1\n\t\tnand_do_upgrade "$1"\n\t\t;;\n&/' "$UP"
+grep -q "gemtek,wltfsm-136acn" "$UP" || sed -i '0,/^\tzyxel,lte3301-plus|\\$/s//\tgemtek,wltfsm-136acn)\n\t\tif [ "$(fw_printenv -n mtddevnum 2>\/dev\/null)" != "5" ]; then\n\t\t\tfw_setenv mtddevnum 5 || exit 1\n\t\tfi\n\t\tnand_do_upgrade "$1"\n\t\t;;\n&/' "$UP"
 
 ENV=package/boot/uboot-envtools/files/ramips
 grep -q "gemtek,wltfsm-136acn" "$ENV" || sed -i '0,/^alfa-network,ac1200rm|\\$/s//gemtek,wltfsm-136acn)\n\tubootenv_add_uci_config "\/dev\/mtd3" "0x0" "0x20000" "0x20000"\n\tubootenv_add_uci_config "\/dev\/mtd4" "0x0" "0x20000" "0x20000"\n\t;;\n&/' "$ENV"
