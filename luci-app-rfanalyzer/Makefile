@@ -10,7 +10,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-rfanalyzer
 PKG_VERSION:=1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=GPL-2.0-or-later
 PKG_MAINTAINER:=Linkem OpenWrt project
 
@@ -21,7 +21,7 @@ define Package/luci-app-rfanalyzer
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
   TITLE:=RF Analysis (LTE spectrum + WiFi scan)
-  DEPENDS:=+luci-base +sequans-lte
+  DEPENDS:=+luci-base +rpcd-mod-iwinfo +iw +sequans-lte
   PKGARCH:=all
 endef
 

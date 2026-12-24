@@ -2,8 +2,8 @@
 #
 # U-Boot uses fixed addresses: device ipaddr 10.10.10.123, serverip 10.10.10.3.
 # This ADDS 10.10.10.3/24 to an Ethernet adapter (as a secondary address, your
-# DHCP address is kept) and allows inbound UDP/69 so the TFTP read requests get
-# through the Windows firewall.
+# DHCP address is kept) and allows inbound UDP/69 from that subnet only, so the
+# TFTP read requests get through the Windows firewall.
 #
 # Usage (elevated PowerShell):
 #   .\setup-net-windows.ps1                  # auto-pick a connected Ethernet adapter
@@ -37,7 +37,7 @@ if (-not (Get-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress $ip -ErrorAct
 }
 if (-not (Get-NetFirewallRule -DisplayName $RuleName -ErrorAction SilentlyContinue)) {
   New-NetFirewallRule -DisplayName $RuleName -Direction Inbound -Action Allow `
-    -Protocol UDP -LocalPort 69 -Profile Any | Out-Null
+    -Protocol UDP -LocalPort 69 -LocalAddress $ip -RemoteAddress 10.10.10.0/24 -Profile Any | Out-Null
 }
 "OK: '$($nic.Name)' now has $ip/24 and inbound UDP/69 is allowed."
 "Put the device on this adapter, start the TFTP server, then boot (see tools/README.md)."

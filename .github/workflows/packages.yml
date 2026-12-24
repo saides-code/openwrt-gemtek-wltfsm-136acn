@@ -36,13 +36,13 @@ jobs:
       # PACKAGES takes source package names (one per Makefile). The LuCI
       # subpackages and kmod-kthp are built along with them.
       - name: Build packages (OpenWrt SDK)
-        uses: openwrt/gh-action-sdk@main
+        uses: openwrt/gh-action-sdk@f5813d30eeef3534b58ac7e79c5d8842b6035434 # main, 2026-08-04
         env:
           ARCH: ${{ matrix.arch }}
           FEEDNAME: linkem
           PACKAGES: kthp sequans-lte ltesignal luci-app-rfanalyzer
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-${{ matrix.arch }}
           # kmod-kthp is only compile-tested here: this SDK uses the malta/le

@@ -9,24 +9,28 @@
 # already has a healthy, progressing session, and only takes over when the
 # active session has stalled for STALL_S seconds.
 #
-# Reads are served from the images directory; writes (e.g. a NAND dump pushed
-# from the device) are saved to the dumps directory.
+# Reads are served from the images directory. TFTP has no authentication, so
+# uploads (e.g. a NAND dump pushed from the device) are refused unless a dumps
+# directory is given explicitly; existing files are never overwritten.
 #
 # Usage:
 #   python3 tftp_server.py [bind_ip] [port] [images_dir] [dumps_dir]
-#     bind_ip      default 0.0.0.0   (use 10.10.10.3 for the U-Boot subnet)
+#     bind_ip      default 10.10.10.3 (the server address used by U-Boot)
 #     port         default 69        (needs admin/root to bind below 1024)
 #     images_dir   default ./images  (put the *-initramfs-kernel.bin here)
-#     dumps_dir    default ./dumps
-import socket, struct, sys, os, time, threading
+#     dumps_dir    no default: uploads are disabled without it
+import re, socket, struct, sys, os, time, threading
 
 _HERE   = os.path.dirname(os.path.abspath(__file__))
-BIND_IP = sys.argv[1] if len(sys.argv) > 1 else "0.0.0.0"
+BIND_IP = sys.argv[1] if len(sys.argv) > 1 else "10.10.10.3"
 PORT    = int(sys.argv[2]) if len(sys.argv) > 2 else 69
 IMAGES  = sys.argv[3] if len(sys.argv) > 3 else os.path.join(_HERE, "images")
-DUMPS   = sys.argv[4] if len(sys.argv) > 4 else os.path.join(_HERE, "dumps")
+DUMPS   = sys.argv[4] if len(sys.argv) > 4 else None
 os.makedirs(IMAGES, exist_ok=True)
-os.makedirs(DUMPS, exist_ok=True)
+if DUMPS:
+    os.makedirs(DUMPS, exist_ok=True)
+
+MAX_UPLOAD = 256 * 1024 * 1024   # twice the NAND size
 
 OP_RRQ, OP_WRQ, OP_DATA, OP_ACK, OP_ERR, OP_OACK = 1, 2, 3, 4, 5, 6
 
@@ -70,6 +74,9 @@ def send_err(sock, addr, code, msg):
 
 def safe_path(base, name):
     name = name.replace("\\", "/").split("/")[-1]           # strip any path
+    # plain file names only: no "..", no drive or stream ("C:x", "x:y")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._+-]*", name):
+        return None, name
     full = os.path.join(base, name)
     return full, name
 
@@ -84,7 +91,7 @@ def _handle_rrq_inner(fields, cliaddr, client_ip, gen):
     for i in range(0, len(extra) - 1, 2):
         opts[extra[i].lower()] = extra[i+1]
     path, nm = safe_path(IMAGES, fname)
-    if not os.path.isfile(path):
+    if not path or not os.path.isfile(path):
         log("RRQ", fname, "-> NOT FOUND")
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((BIND_IP, 0))
         send_err(s, cliaddr, 1, "File not found"); s.close(); return
@@ -141,7 +148,11 @@ def handle_wrq(fields, cliaddr):
     extra = fields[2:]
     for i in range(0, len(extra) - 1, 2):
         opts[extra[i].lower()] = extra[i+1]
-    path, nm = safe_path(DUMPS, fname)
+    path, nm = safe_path(DUMPS, fname) if DUMPS else (None, fname)
+    if not path or os.path.exists(path):
+        log("WRQ", fname, "-> REFUSED (uploads disabled, bad name or file exists)")
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((BIND_IP, 0))
+        send_err(s, cliaddr, 2, "Access violation"); s.close(); return
     blksize = 512
     if "blksize" in opts:
         try: blksize = max(8, min(65464, int(opts["blksize"])))
@@ -155,18 +166,20 @@ def handle_wrq(fields, cliaddr):
     else:
         s.sendto(struct.pack("!HH", OP_ACK, 0), cliaddr)
     expected = 1; total = 0
-    with open(path, "wb") as f:
+    with open(path, "xb") as f:
         while True:
             try:
                 d, a = s.recvfrom(blksize + 4)
             except socket.timeout:
                 log("  receive timeout -> stop"); break
-            if len(d) < 4: continue
+            if a != cliaddr or len(d) < 4: continue
             op = struct.unpack("!H", d[:2])[0]
             if op != OP_DATA: continue
             blk = struct.unpack("!H", d[2:4])[0]
             if blk == (expected & 0xFFFF):
                 data = d[4:]; f.write(data); total += len(data)
+                if total > MAX_UPLOAD:
+                    log("  upload too large -> stop"); break
                 s.sendto(struct.pack("!HH", OP_ACK, blk), a)
                 expected += 1
                 if len(data) < blksize:
@@ -181,7 +194,7 @@ def main():
     srv.bind((BIND_IP, PORT))
     log(f"TFTP server listening on {BIND_IP}:{PORT}")
     log(f"  reads  from: {IMAGES}")
-    log(f"  writes to  : {DUMPS}")
+    log(f"  writes to  : {DUMPS or 'disabled'}")
     while True:
         data, addr = srv.recvfrom(2048)
         if len(data) < 2: continue

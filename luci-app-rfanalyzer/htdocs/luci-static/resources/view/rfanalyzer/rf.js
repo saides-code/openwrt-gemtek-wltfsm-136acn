@@ -3,6 +3,15 @@
 'require rpc';
 'require ui';
 'require dom';
+'require network';
+
+/* Like E(), but plain values always become text nodes. E() assigns a bare
+   string to innerHTML, and SSIDs or operator names come from the air. */
+function el(tag, attr, children) {
+	if (children != null && typeof children !== 'object')
+		children = [ children ];
+	return E(tag, attr, children);
+}
 
 /* Backend rpcd luci.rfanalyzer (see /usr/libexec/rpcd/luci.rfanalyzer) */
 var lteStatus  = rpc.declare({ object: 'luci.rfanalyzer', method: 'lte_status' });
@@ -173,7 +182,7 @@ function valid(v, bad) { return (v === undefined || v === null || v === '' || v 
 function qualCell(val) {
 	var n = parseFloat(val);
 	var txt = isNaN(n) ? '-' : (val + ' dB (' + (n >= 15 ? 'good' : n >= 5 ? 'fair' : 'poor') + ')');
-	var td = E('td', { 'class': 'td' }, txt);
+	var td = el('td', { 'class': 'td' }, txt);
 	if (!isNaN(n)) { td.style.color = n >= 15 ? '#43a047' : n >= 5 ? '#fb8c00' : '#e53935'; td.style.fontWeight = 'bold'; }
 	return td;
 }
@@ -201,7 +210,7 @@ return view.extend({
 			if (!autoStop || !anyRunning()) return;
 			idleTimer = setTimeout(stopPolls, 180000);
 		}
-		var autoStopBtn = E('button', { 'class': 'btn cbi-button' }, 'Idle auto-stop 3 min: on');
+		var autoStopBtn = el('button', { 'class': 'btn cbi-button' }, 'Idle auto-stop 3 min: on');
 		autoStopBtn.addEventListener('click', function () {
 			autoStop = !autoStop;
 			autoStopBtn.textContent = 'Idle auto-stop 3 min: ' + (autoStop ? 'on' : 'off');
@@ -209,18 +218,18 @@ return view.extend({
 		});
 
 		/* ---- LTE status + serving cell ---- */
-		var statusNode = E('div', { 'role': 'status' }, '-');
-		var freezeBtn  = E('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Freeze: off');
+		var statusNode = el('div', { 'role': 'status' }, '-');
+		var freezeBtn  = el('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Freeze: off');
 		function renderStatus(s) {
 			s = s || {};
 			var reg = (s.reg == 1 || s.reg == 5) ? 'registered' : 'limited service';
 			var ar = valid(s.arfcn, '4294967295'), pc = valid(s.pci, '0');
 			dom.content(statusNode, [
-				E('b', {}, 'LTE: '), reg,
-				E('span', { 'style': 'margin-left:1.5em' }, 'RSRP '), E('b', {}, fmt(s.rsrp, 'dBm')),
-				E('span', { 'style': 'margin-left:1.5em' }, 'Serving cell '),
-				E('b', {}, ar ? ('EARFCN ' + ar + ', PCI ' + fmt(pc)) : 'none'),
-				s.operator ? E('span', { 'style': 'margin-left:1.5em' }, 'Operator ' + s.operator) : ''
+				el('b', {}, 'LTE: '), reg,
+				el('span', { 'style': 'margin-left:1.5em' }, 'RSRP '), el('b', {}, fmt(s.rsrp, 'dBm')),
+				el('span', { 'style': 'margin-left:1.5em' }, 'Serving cell '),
+				el('b', {}, ar ? ('EARFCN ' + ar + ', PCI ' + fmt(pc)) : 'none'),
+				s.operator ? el('span', { 'style': 'margin-left:1.5em' }, 'Operator ' + s.operator) : ''
 			]);
 		}
 		function refreshStatus() { return lteStatus().then(renderStatus, function () { renderStatus({}); }); }
@@ -235,13 +244,13 @@ return view.extend({
 		});
 
 		/* ---- PHY table (always shown, '-' when absent) ---- */
-		var phyBody = E('div', {});
-		function trow(label, c0, c1) { return E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td' }, label), c0, c1 ]); }
-		function td(v) { return E('td', { 'class': 'td' }, fmt(v)); }
+		var phyBody = el('div', {});
+		function trow(label, c0, c1) { return el('tr', { 'class': 'tr' }, [ el('td', { 'class': 'td' }, label), c0, c1 ]); }
+		function td(v) { return el('td', { 'class': 'td' }, fmt(v)); }
 		function renderPhy(p) {
 			p = p || {};
-			var tbl = E('table', { 'class': 'table' }, [
-				E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th' }, 'Metric'), E('th', { 'class': 'th' }, 'Antenna 0'), E('th', { 'class': 'th' }, 'Antenna 1') ]),
+			var tbl = el('table', { 'class': 'table' }, [
+				el('tr', { 'class': 'tr table-titles' }, [ el('th', { 'class': 'th' }, 'Metric'), el('th', { 'class': 'th' }, 'Antenna 0'), el('th', { 'class': 'th' }, 'Antenna 1') ]),
 				trow('RSRP (dBm)',  td(p.rsrp0),  td(p.rsrp1)),
 				trow('Noise (dBm)', td(p.noise0), td(p.noise1)),
 				trow('CINR (dB)',   qualCell(p.cinr0), qualCell(p.cinr1)),
@@ -249,34 +258,34 @@ return view.extend({
 				trow('AGC gain (dB)', td(p.agc0), td(p.agc1)),
 				trow('RX PSD (dBm)', td(p.psd0), td(p.psd1))
 			]);
-			var extra = E('div', { 'style': 'margin-top:.4em;opacity:.7' }, [
-				'Sync ', E('b', {}, fmt(p.sync)),
-				E('span', { 'style': 'margin-left:1.5em' }, 'RSRQ '), E('b', {}, fmt(p.rsrq, 'dB')),
-				E('span', { 'style': 'margin-left:1.5em' }, 'Freq offset '), E('b', {}, fmt(p.foff, 'Hz'))
+			var extra = el('div', { 'style': 'margin-top:.4em;opacity:.7' }, [
+				'Sync ', el('b', {}, fmt(p.sync)),
+				el('span', { 'style': 'margin-left:1.5em' }, 'RSRQ '), el('b', {}, fmt(p.rsrq, 'dB')),
+				el('span', { 'style': 'margin-left:1.5em' }, 'Freq offset '), el('b', {}, fmt(p.foff, 'Hz'))
 			]);
-			phyBody.innerHTML = ''; dom.content(phyBody, [ tbl, extra ]);
+			dom.content(phyBody, [ tbl, extra ]);
 		}
 		renderPhy({});
 		function refreshPhy() { return ltePhy().then(renderPhy, function () { renderPhy({}); }); }
-		var phyBtn  = E('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Refresh');
+		var phyBtn  = el('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Refresh');
 		phyBtn.addEventListener('click', function () { refreshStatus(); refreshPhy(); });
-		var phyAuto = E('button', { 'class': 'btn cbi-button' }, 'Auto-refresh: off');
+		var phyAuto = el('button', { 'class': 'btn cbi-button' }, 'Auto-refresh: off');
 		phyAuto.addEventListener('click', function () {
 			if (phyTimer) { clearInterval(phyTimer); phyTimer = null; phyAuto.textContent = 'Auto-refresh: off'; }
 			else { phyTimer = setInterval(function () { refreshStatus(); refreshPhy(); }, 2000); phyAuto.textContent = 'Auto-refresh: on'; refreshStatus(); refreshPhy(); resetIdle(); }
 		});
 
 		/* ---- LTE spectrum ---- */
-		var waveCanvas = E('canvas', { 'width': CW * SS, 'height': WAVE_H * SS, 'style': 'width:100%;height:' + WAVE_H + 'px;border:1px solid #333;background:#0a0a0a;display:block' });
-		var wfCanvas   = E('canvas', { 'width': CW * SS, 'height': WF_H * SS, 'style': 'width:100%;height:' + WF_H + 'px;image-rendering:pixelated;border:1px solid #333;border-top:none;background:#0a0a0a;display:block' });
-		var wfInfo = E('span', { 'style': 'margin-left:1em;opacity:.7' }, '');
-		var wfBtn  = E('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Start spectrum');
-		var spd = E('input', { 'type': 'range', 'min': '300', 'max': '3000', 'step': '100', 'value': '500', 'aria-label': 'Update interval', 'style': 'vertical-align:middle;width:140px' });
-		var spdLbl = E('span', { 'style': 'opacity:.7' }, '0.5 s');
+		var waveCanvas = el('canvas', { 'width': CW * SS, 'height': WAVE_H * SS, 'style': 'width:100%;height:' + WAVE_H + 'px;border:1px solid #333;background:#0a0a0a;display:block' });
+		var wfCanvas   = el('canvas', { 'width': CW * SS, 'height': WF_H * SS, 'style': 'width:100%;height:' + WF_H + 'px;image-rendering:pixelated;border:1px solid #333;border-top:none;background:#0a0a0a;display:block' });
+		var wfInfo = el('span', { 'style': 'margin-left:1em;opacity:.7' }, '');
+		var wfBtn  = el('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Start spectrum');
+		var spd = el('input', { 'type': 'range', 'min': '300', 'max': '3000', 'step': '100', 'value': '500', 'aria-label': 'Update interval', 'style': 'vertical-align:middle;width:140px' });
+		var spdLbl = el('span', { 'style': 'opacity:.7' }, '0.5 s');
 		spd.addEventListener('input', function () { spdLbl.textContent = (spd.value / 1000).toFixed(1) + ' s'; });
 		function wfDelay() { return parseInt(spd.value, 10) || 500; }
-		var strh = E('input', { 'type': 'range', 'min': '1', 'max': '10', 'step': '1', 'value': '4', 'aria-label': 'Waterfall row height', 'style': 'vertical-align:middle;width:120px' });
-		var strhLbl = E('span', { 'style': 'opacity:.7' }, '4 px');
+		var strh = el('input', { 'type': 'range', 'min': '1', 'max': '10', 'step': '1', 'value': '4', 'aria-label': 'Waterfall row height', 'style': 'vertical-align:middle;width:120px' });
+		var strhLbl = el('span', { 'style': 'opacity:.7' }, '4 px');
 		function rowH() { return parseInt(strh.value, 10) || 4; }
 		strh.addEventListener('input', function () { strhLbl.textContent = rowH() + ' px'; if (wfRows.length) drawWaterfall(wfCanvas, rowH()); });
 		function wfLoop() {
@@ -296,45 +305,45 @@ return view.extend({
 			else { wfRunning = true; wfBtn.textContent = 'Stop spectrum'; wfBtn.className = 'btn cbi-button cbi-button-negative'; wfLoop(); resetIdle(); }
 		});
 		drawWaveform(waveCanvas, null); drawWaterfall(wfCanvas, rowH());
-		var legend = E('div', { 'style': 'margin-top:.4em;opacity:.7' }, 'Blue to red = weak to strong (dBFs). Serving cell carrier only (about 20 MHz). Next frame is fetched after the previous returns.');
+		var legend = el('div', { 'style': 'margin-top:.4em;opacity:.7' }, 'Blue to red = weak to strong (dBFs). Serving cell carrier only (about 20 MHz). Next frame is fetched after the previous returns.');
 
 		/* ---- LTE cells ---- */
-		var cellsBody = E('div', { 'style': 'min-height:1.4em' });
-		var cellsBtn  = E('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Scan cells');
-		var unlockBtn = E('button', { 'class': 'btn cbi-button' }, 'Resume auto');
+		var cellsBody = el('div', { 'style': 'min-height:1.4em' });
+		var cellsBtn  = el('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Scan cells');
+		var unlockBtn = el('button', { 'class': 'btn cbi-button' }, 'Resume auto');
 		unlockBtn.addEventListener('click', function () {
 			unlockBtn.disabled = true;
 			lteUnlock().then(function () { frozen = false; freezeBtn.textContent = 'Freeze: off'; freezeBtn.className = 'btn cbi-button cbi-button-negative'; refreshStatus(); }).finally(function () { unlockBtn.disabled = false; });
 		});
 		cellsBtn.addEventListener('click', function () {
 			cellsBtn.disabled = true;
-			dom.content(cellsBody, E('em', {}, 'scanning (about 16 s)...'));
+			dom.content(cellsBody, el('em', {}, 'scanning (about 16 s)...'));
 			lteCells('42,43').then(function (r) {
 				var cells = (r && r.cells) || [];
-				if (!cells.length) { dom.content(cellsBody, E('em', {}, 'No cells found.')); return; }
-				var rows = [ E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th' }, 'EARFCN'), E('th', { 'class': 'th' }, 'PCI'), E('th', { 'class': 'th' }, 'RSRP (dBm)'), E('th', { 'class': 'th' }, 'RSRQ (dB)'), E('th', { 'class': 'th' }, 'Type') ]) ];
-				cells.forEach(function (c) { rows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td' }, c.arfcn), E('td', { 'class': 'td' }, c.pci), E('td', { 'class': 'td' }, c.rsrp), E('td', { 'class': 'td' }, c.rsrq), E('td', { 'class': 'td' }, c.type) ])); });
-				dom.content(cellsBody, E('table', { 'class': 'table' }, rows));
+				if (!cells.length) { dom.content(cellsBody, el('em', {}, 'No cells found.')); return; }
+				var rows = [ el('tr', { 'class': 'tr table-titles' }, [ el('th', { 'class': 'th' }, 'EARFCN'), el('th', { 'class': 'th' }, 'PCI'), el('th', { 'class': 'th' }, 'RSRP (dBm)'), el('th', { 'class': 'th' }, 'RSRQ (dB)'), el('th', { 'class': 'th' }, 'Type') ]) ];
+				cells.forEach(function (c) { rows.push(el('tr', { 'class': 'tr' }, [ el('td', { 'class': 'td' }, c.arfcn), el('td', { 'class': 'td' }, c.pci), el('td', { 'class': 'td' }, c.rsrp), el('td', { 'class': 'td' }, c.rsrq), el('td', { 'class': 'td' }, c.type) ])); });
+				dom.content(cellsBody, el('table', { 'class': 'table' }, rows));
 			}).finally(function () { cellsBtn.disabled = false; });
 		});
 
 		/* ---- WiFi ---- */
-		var wifiBody = E('div', {});
+		var wifiBody = el('div', {});
 		function buildWifi(ifaces) {
 			ifaces = ifaces || [];
-			if (!ifaces.length) { dom.content(wifiBody, E('em', {}, 'No WiFi interface available.')); return; }
-			var sel  = E('select', { 'class': 'cbi-input-select', 'aria-label': 'WiFi interface' }, ifaces.map(function (i) { return E('option', { 'value': i }, i); }));
-			var wbtn = E('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Scan & analyze');
-			var wGraph = E('canvas', { 'width': WG_W * SS, 'height': WG_H * SS, 'style': 'width:100%;height:' + WG_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.4em' });
-			var clCanvas = E('canvas', { 'width': CL_W * SS, 'height': CL_H * SS, 'style': 'width:100%;height:' + CL_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.4em' });
-			var wSurvey = E('div', { 'style': 'margin-top:.4em;opacity:.7' }, '');
-			var radioLine = E('div', { 'style': 'margin-top:.2em;opacity:.7' }, '');
-			var wout = E('div', { 'style': 'margin-top:.6em;min-height:1.4em' });
+			if (!ifaces.length) { dom.content(wifiBody, el('em', {}, 'No WiFi interface available.')); return; }
+			var sel  = el('select', { 'class': 'cbi-input-select', 'aria-label': 'WiFi interface' }, ifaces.map(function (i) { return el('option', { 'value': i }, i); }));
+			var wbtn = el('button', { 'class': 'btn cbi-button cbi-button-negative' }, 'Scan & analyze');
+			var wGraph = el('canvas', { 'width': WG_W * SS, 'height': WG_H * SS, 'style': 'width:100%;height:' + WG_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.4em' });
+			var clCanvas = el('canvas', { 'width': CL_W * SS, 'height': CL_H * SS, 'style': 'width:100%;height:' + CL_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.4em' });
+			var wSurvey = el('div', { 'style': 'margin-top:.4em;opacity:.7' }, '');
+			var radioLine = el('div', { 'style': 'margin-top:.2em;opacity:.7' }, '');
+			var wout = el('div', { 'style': 'margin-top:.6em;min-height:1.4em' });
 			drawWifiGraph(wGraph, []); drawChannelLoad(clCanvas, []);
 			wbtn.addEventListener('click', function () {
-				wbtn.disabled = true; dom.content(wout, E('em', {}, 'scanning...')); wSurvey.textContent = '';
+				wbtn.disabled = true; dom.content(wout, el('em', {}, 'scanning...')); wSurvey.textContent = '';
 				Promise.all([ wifiScan(sel.value), wifiRadio(sel.value).catch(function () { return {}; }), wifiSurvey(sel.value).catch(function () { return {}; }) ]).then(function (res) {
-					var nets = (res[0] && res[0].nets) || [], rd = res[1] || {}, sv = res[2] || {};
+					var nets = (res[0] && res[0].results) || [], rd = res[1] || {}, sv = res[2] || {};
 					nets.sort(function (a, b) { return parseFloat(b.signal) - parseFloat(a.signal); });
 					var ourCh = null;
 					(sv.chans || []).forEach(function (c) { if (c.inuse === true || c.inuse === 'true') ourCh = freqToCh(+c.freq); });
@@ -347,20 +356,20 @@ return view.extend({
 					if (valid(rd.sens_limit, '')) rp.push('sensitivity ' + rd.sens_limit);
 					radioLine.textContent = rp.length ? ('Radio ' + rd.phy + ': ' + rp.join(', ')) : '';
 					wSurvey.textContent = nets.length + ' networks found.' + (ourCh ? (' This router is on channel ' + ourCh + '.') : '');
-					if (!nets.length) { dom.content(wout, E('em', {}, 'No networks.')); return; }
-					var rows = [ E('tr', { 'class': 'tr table-titles' }, [ E('th', { 'class': 'th' }, 'SSID'), E('th', { 'class': 'th' }, 'Signal (dBm)'), E('th', { 'class': 'th' }, 'Channel'), E('th', { 'class': 'th' }, 'Encryption') ]) ];
-					nets.forEach(function (n) { rows.push(E('tr', { 'class': 'tr' }, [ E('td', { 'class': 'td' }, n.ssid || '(hidden)'), E('td', { 'class': 'td' }, n.signal), E('td', { 'class': 'td' }, n.channel), E('td', { 'class': 'td' }, n.enc) ])); });
-					dom.content(wout, E('table', { 'class': 'table' }, rows));
+					if (!nets.length) { dom.content(wout, el('em', {}, 'No networks.')); return; }
+					var rows = [ el('tr', { 'class': 'tr table-titles' }, [ el('th', { 'class': 'th' }, 'SSID'), el('th', { 'class': 'th' }, 'Signal (dBm)'), el('th', { 'class': 'th' }, 'Channel'), el('th', { 'class': 'th' }, 'Encryption') ]) ];
+					nets.forEach(function (n) { rows.push(el('tr', { 'class': 'tr' }, [ el('td', { 'class': 'td' }, n.ssid || '(hidden)'), el('td', { 'class': 'td' }, n.signal), el('td', { 'class': 'td' }, n.channel), el('td', { 'class': 'td' }, network.formatWifiEncryption(n.encryption) || '-') ])); });
+					dom.content(wout, el('table', { 'class': 'table' }, rows));
 				}).finally(function () { wbtn.disabled = false; });
 			});
 
 			/* operating-channel monitors: one live graph per radio (stacked) */
 			function makeLive(device) {
 				var util = [], fcca = [], prev = null, timer = null, running = false;
-				var canvas = E('canvas', { 'width': LV_W * SS, 'height': LV_H * SS, 'style': 'width:100%;height:' + LV_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.2em' });
-				var header = E('div', { 'style': 'margin-top:.6em;font-weight:bold' }, device);
-				var info = E('div', { 'style': 'margin-top:.3em;opacity:.7' }, 'Press Start to monitor the operating channel.');
-				var btn = E('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Start live');
+				var canvas = el('canvas', { 'width': LV_W * SS, 'height': LV_H * SS, 'style': 'width:100%;height:' + LV_H + 'px;border:1px solid #333;background:#0a0a0a;display:block;margin-top:.2em' });
+				var header = el('div', { 'style': 'margin-top:.6em;font-weight:bold' }, device);
+				var info = el('div', { 'style': 'margin-top:.3em;opacity:.7' }, 'Press Start to monitor the operating channel.');
+				var btn = el('button', { 'class': 'btn cbi-button cbi-button-action' }, 'Start live');
 				drawLive(canvas, util, fcca);
 				function label(r) {
 					var band = (r.freq > 2400 && r.freq < 2500) ? '2.4 GHz' : (r.freq >= 5000 ? '5 GHz' : '');
@@ -393,53 +402,53 @@ return view.extend({
 					else { running = true; prev = null; util.length = 0; fcca.length = 0; btn.textContent = 'Stop live'; btn.className = 'btn cbi-button cbi-button-negative'; loop(); resetIdle(); }
 				});
 				liveMons.push(mon);
-				return E('div', {}, [ header, E('div', { 'style': S }, [ btn ]), canvas, info ]);
+				return el('div', {}, [ header, el('div', { 'style': S }, [ btn ]), canvas, info ]);
 			}
 			var opNodes = ifaces.map(function (i) { return makeLive(i); });
 
 			dom.content(wifiBody, [
-				E('div', { 'style': S }, [ sel, ' ', wbtn ]),
-				E('div', { 'style': 'opacity:.7;margin-top:.4em' }, 'Signal by channel (whole band, from scan)'), wGraph,
-				E('div', { 'style': 'opacity:.7;margin-top:.6em' }, 'Channel load (busy time per channel)'), clCanvas,
-				E('div', { 'style': 'opacity:.7;margin-top:.2em' }, 'Coloured bar = current channel (live). Grey = measured only while the radio last passed through it.'),
+				el('div', { 'style': S }, [ sel, ' ', wbtn ]),
+				el('div', { 'style': 'opacity:.7;margin-top:.4em' }, 'Signal by channel (whole band, from scan)'), wGraph,
+				el('div', { 'style': 'opacity:.7;margin-top:.6em' }, 'Channel load (busy time per channel)'), clCanvas,
+				el('div', { 'style': 'opacity:.7;margin-top:.2em' }, 'Coloured bar = current channel (live). Grey = measured only while the radio last passed through it.'),
 				wSurvey, radioLine, wout,
-				E('h4', { 'style': 'margin:1em 0 .2em' }, 'Operating channels'),
-				E('div', { 'style': 'opacity:.7;margin-bottom:.2em' }, 'Live utilisation and interference of the channel each radio sits on.')
+				el('h4', { 'style': 'margin:1em 0 .2em' }, 'Operating channels'),
+				el('div', { 'style': 'opacity:.7;margin-bottom:.2em' }, 'Live utilisation and interference of the channel each radio sits on.')
 			].concat(opNodes));
 		}
 		buildWifi((wifi && wifi.ifaces) || []);
 
 		/* ---- page (passive by default; only the scan buttons touch the links) ---- */
-		var tools = E('div', {}, [
-			E('div', { 'style': 'margin-bottom:1em' }, [
+		var tools = el('div', {}, [
+			el('div', { 'style': 'margin-bottom:1em' }, [
 				autoStopBtn,
-				E('span', { 'style': 'opacity:.7;margin-left:1em' }, 'Passive views do not disrupt anything. Only the two scan buttons below (WiFi "Scan & analyze" and LTE "Scan cells") briefly interrupt the links: a WiFi scan hops channels for a second or two, a cell scan interrupts LTE.')
+				el('span', { 'style': 'opacity:.7;margin-left:1em' }, 'Passive views do not disrupt anything. Only the two scan buttons below (WiFi "Scan & analyze" and LTE "Scan cells") briefly interrupt the links: a WiFi scan hops channels for a second or two, a cell scan interrupts LTE.')
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'LTE 3.5 GHz (Sequans SQN3220)'),
+			el('div', { 'class': 'cbi-section' }, [
+				el('h3', {}, 'LTE 3.5 GHz (Sequans SQN3220)'),
 				statusNode,
-				E('div', { 'style': S }, [ phyBtn, ' ', phyAuto, ' ', freezeBtn ]),
+				el('div', { 'style': S }, [ phyBtn, ' ', phyAuto, ' ', freezeBtn ]),
 				phyBody
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'LTE spectrum'),
-				E('div', { 'style': S }, [ wfBtn, wfInfo ]),
-				E('div', { 'style': 'margin:.4em 0;opacity:.7' }, [
+			el('div', { 'class': 'cbi-section' }, [
+				el('h3', {}, 'LTE spectrum'),
+				el('div', { 'style': S }, [ wfBtn, wfInfo ]),
+				el('div', { 'style': 'margin:.4em 0;opacity:.7' }, [
 					'Speed ', spd, ' ', spdLbl,
-					E('span', { 'style': 'margin-left:1.5em' }, 'Stretch '), strh, ' ', strhLbl
+					el('span', { 'style': 'margin-left:1.5em' }, 'Stretch '), strh, ' ', strhLbl
 				]),
 				waveCanvas, wfCanvas, legend
 			]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, 'LTE cells'),
-				E('div', { 'style': 'opacity:.7;margin-bottom:.4em' }, 'Freeze holds the current serving cell. Forcing a specific cell is not exposed by the firmware.'),
-				E('div', { 'style': S }, [ cellsBtn, ' ', unlockBtn ]),
+			el('div', { 'class': 'cbi-section' }, [
+				el('h3', {}, 'LTE cells'),
+				el('div', { 'style': 'opacity:.7;margin-bottom:.4em' }, 'Freeze holds the current serving cell. Forcing a specific cell is not exposed by the firmware.'),
+				el('div', { 'style': S }, [ cellsBtn, ' ', unlockBtn ]),
 				cellsBody
 			]),
-			E('div', { 'class': 'cbi-section' }, [ E('h3', {}, 'WiFi analyzer'), wifiBody ])
+			el('div', { 'class': 'cbi-section' }, [ el('h3', {}, 'WiFi analyzer'), wifiBody ])
 		]);
 
-		var root = E('div', { 'class': 'cbi-map' }, [ E('h2', {}, 'RF Analysis'), tools ]);
+		var root = el('div', { 'class': 'cbi-map' }, [ el('h2', {}, 'RF Analysis'), tools ]);
 		[ 'click', 'keydown', 'input', 'change' ].forEach(function (ev) { root.addEventListener(ev, resetIdle); });
 		refreshStatus(); refreshPhy();
 		return root;

@@ -17,6 +17,9 @@
 #             already run `./scripts/feeds update -a && ./scripts/feeds install -a`.
 #             Defaults to ~/openwrt.
 #
+# The toolchain also writes the path of the checkout into a few binaries: to
+# publish the images, build outside your home directory (it has your user name).
+#
 # Source files are taken from this script's own directory, so run it from
 # anywhere. Output images land in $OPENWRT/bin/targets/ramips/mt7621/.
 #
@@ -90,7 +93,12 @@ for p in kmod-kthp sequans-lte luci-proto-sequans luci-app-rfanalyzer ltesignal 
          ethtool ip-full squashfs-tools-unsquashfs; do
 	cfg "CONFIG_PACKAGE_$p=y"
 done
-cfg CONFIG_KERNEL_DEVMEM=y
+
+# do not write the user and host name of the build machine into the kernel
+# (they would be visible in /proc/version and in every published image)
+sed -i -E "/^(# )?CONFIG_KERNEL_BUILD_(USER|DOMAIN)[= ]/d" .config
+echo 'CONFIG_KERNEL_BUILD_USER="builder"' >> .config
+echo 'CONFIG_KERNEL_BUILD_DOMAIN="buildhost"' >> .config
 
 # full Wi-Fi: wpad-mbedtls (WPA3, 802.11r/k/v/w) and usteer (band steering) with its LuCI page
 sed -i -E "/^(# )?CONFIG_PACKAGE_wpad-basic-mbedtls[= ]/d; /^(# )?CONFIG_PACKAGE_wpad-mbedtls[= ]/d" .config

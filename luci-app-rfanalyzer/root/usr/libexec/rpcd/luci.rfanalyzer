@@ -19,9 +19,9 @@ field() { printf '%s\n' "$1" | grep -F "$2" | head -1 | sed 's/^[^:]*: *//; s/ *
 
 # --- input validation (parameters come from the web, must be sanitized) ---
 # allowed interface name: safe characters only (no shell/path tricks)
-valid_dev() { case "$1" in ''|*[!A-Za-z0-9._:-]*) return 1 ;; esac; return 0; }
-# minimal escaping of a string inside JSON (backslash and double quotes)
-jstr() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+valid_dev() { case "$1" in ''|-*|*[!A-Za-z0-9._:-]*) return 1 ;; esac; return 0; }
+# escaping of a string inside JSON (drops control characters)
+jstr() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 m_lte_status() {
 	local out stat idx rsrp op arfcn pci camp
@@ -44,14 +44,14 @@ m_lte_phy() {
 	out=$(AT 'AT!="showPhyStats"')
 	printf '{'
 	printf '"sync":"%s",'              "$(jstr "$(field "$out" 'Synchro state')")"
-	printf '"rsrp0":"%s","rsrp1":"%s",' "$(field "$out" 'RSRP  0')"       "$(field "$out" 'RSRP  1')"
-	printf '"rsrq":"%s",'              "$(field "$out" 'RSRQ ')"
-	printf '"noise0":"%s","noise1":"%s",' "$(field "$out" 'Noise level 0')" "$(field "$out" 'Noise level 1')"
-	printf '"cinr0":"%s","cinr1":"%s",' "$(field "$out" 'CINR 0 RS')"      "$(field "$out" 'CINR 1 RS')"
-	printf '"sinr0":"%s","sinr1":"%s",' "$(field "$out" 'WB SINR 0')"      "$(field "$out" 'WB SINR 1')"
-	printf '"agc0":"%s","agc1":"%s",'   "$(field "$out" 'AGC RX gain 0')"  "$(field "$out" 'AGC RX gain 1')"
-	printf '"psd0":"%s","psd1":"%s",'   "$(field "$out" 'RX PSD 0  (dBm)')" "$(field "$out" 'RX PSD 1  (dBm)')"
-	printf '"foff":"%s"'               "$(field "$out" 'Frequency offset RF')"
+	printf '"rsrp0":"%s","rsrp1":"%s",' "$(jstr "$(field "$out" 'RSRP  0')")"       "$(jstr "$(field "$out" 'RSRP  1')")"
+	printf '"rsrq":"%s",'              "$(jstr "$(field "$out" 'RSRQ ')")"
+	printf '"noise0":"%s","noise1":"%s",' "$(jstr "$(field "$out" 'Noise level 0')")" "$(jstr "$(field "$out" 'Noise level 1')")"
+	printf '"cinr0":"%s","cinr1":"%s",' "$(jstr "$(field "$out" 'CINR 0 RS')")"      "$(jstr "$(field "$out" 'CINR 1 RS')")"
+	printf '"sinr0":"%s","sinr1":"%s",' "$(jstr "$(field "$out" 'WB SINR 0')")"      "$(jstr "$(field "$out" 'WB SINR 1')")"
+	printf '"agc0":"%s","agc1":"%s",'   "$(jstr "$(field "$out" 'AGC RX gain 0')")"  "$(jstr "$(field "$out" 'AGC RX gain 1')")"
+	printf '"psd0":"%s","psd1":"%s",'   "$(jstr "$(field "$out" 'RX PSD 0  (dBm)')")" "$(jstr "$(field "$out" 'RX PSD 1  (dBm)')")"
+	printf '"foff":"%s"'               "$(jstr "$(field "$out" 'Frequency offset RF')")"
 	printf '}\n'
 }
 
@@ -146,20 +146,9 @@ m_wifi_scan() {
 	json_load "$1" 2>/dev/null
 	json_get_var dev device
 	valid_dev "$dev" || { printf '{"error":"invalid device"}\n'; return; }
-	iwinfo "$dev" scan 2>/dev/null | awk '
-		BEGIN { printf "{\"nets\":["; first=1 }
-		function emit() {
-			if (!have) return
-			if (!first) printf ","; first=0
-			printf "{\"ssid\":\"%s\",\"signal\":\"%s\",\"channel\":\"%s\",\"enc\":\"%s\"}", es, sig, ch, enc
-		}
-		/Address:/ { emit(); have=1; es=""; sig=""; ch=""; enc="" }
-		/ESSID:/   { s=$0; sub(/.*ESSID: /, "", s); gsub(/"/, "", s); gsub(/\\/, "", s); es=s }
-		/Signal:/  { if (match($0, /-?[0-9]+ dBm/)) { sig=substr($0, RSTART, RLENGTH); sub(/ dBm/, "", sig) } }
-		/Channel:/ { s=$0; sub(/.*Channel: /, "", s); ch=s }
-		/Encryption:/ { s=$0; sub(/.*Encryption: /, "", s); gsub(/"/, "", s); gsub(/\\/, "", s); enc=s }
-		END { emit(); printf "]}" }'
-	printf '\n'
+	# SSIDs are arbitrary bytes chosen by others: let ubus do the JSON escaping
+	# instead of parsing the human readable output of iwinfo.
+	ubus -S call iwinfo scan "{\"device\":\"$dev\"}" 2>/dev/null || printf '{"results":[]}\n'
 }
 
 # per-channel occupancy/noise (airView-like) via 'iw survey dump': for each
