@@ -287,6 +287,11 @@
 		nvmem-cells = <&eeprom_factory_8000>;
 		nvmem-cell-names = "eeprom";
 		ieee80211-freq-limit = <5000000 6000000>;
+
+		led {
+			led-sources = <2>;
+			led-active-low;
+		};
 	};
 };
 
@@ -298,24 +303,19 @@
 		nvmem-cells = <&eeprom_factory_0>, <&macaddr_factory_4>;
 		nvmem-cell-names = "eeprom", "mac-address";
 		ieee80211-freq-limit = <2400000 2500000>;
+
+		led {
+			led-active-low;
+		};
 	};
 };
 
 /* GPIOs for LEDs (27-33), LTE power-on (23), reset (22) and WPS (25) buttons */
 &state_default {
 	gpio {
-		groups = "rgmii2", "uart3";
+		groups = "rgmii2";
 		function = "gpio";
 	};
-};
-
-&sdhci {
-	status = "okay";
-};
-
-/* USB port of the LTE module */
-&xhci {
-	status = "okay";
 };
 
 &switch0 {

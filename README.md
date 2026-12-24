@@ -3,7 +3,7 @@
 [![Build packages](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/actions/workflows/packages.yml/badge.svg?branch=main)](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/actions/workflows/packages.yml)
 [![Release](https://img.shields.io/github/v/release/saides-code/openwrt-gemtek-wltfsm-136acn)](https://github.com/saides-code/openwrt-gemtek-wltfsm-136acn/releases/latest)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
-![OpenWrt 24.10.2](https://img.shields.io/badge/OpenWrt-24.10.2-00B5E2?logo=openwrt&logoColor=white)
+![OpenWrt 24.10.8](https://img.shields.io/badge/OpenWrt-24.10.8-00B5E2?logo=openwrt&logoColor=white)
 ![Target: ramips/mt7621](https://img.shields.io/badge/target-ramips%2Fmt7621-lightgrey)
 
 OpenWrt device support and optional LTE/RF packages for the Gemtek
@@ -45,7 +45,7 @@ You need an OpenWrt source checkout (24.10 or later) with its feeds installed:
 
 ```sh
 git clone https://git.openwrt.org/openwrt/openwrt.git
-cd openwrt && git checkout v24.10.2
+cd openwrt && git checkout v24.10.8
 ./scripts/feeds update -a && ./scripts/feeds install -a
 ```
 

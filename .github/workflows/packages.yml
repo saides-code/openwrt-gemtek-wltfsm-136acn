@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         arch:
-          # ramips/mt7621 on OpenWrt 24.10.2
-          - mipsel_24kc-24.10.2
+          # ramips/mt7621 on OpenWrt 24.10.8
+          - mipsel_24kc-24.10.8
     steps:
       # actions/checkout cannot fetch this repository because it uses the
       # SHA-256 object format ("mismatched algorithms: client sha1; server

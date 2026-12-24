@@ -47,7 +47,7 @@ device files to an OpenWrt checkout. The included
 # 1. OpenWrt checkout (24.10 or later)
 git clone https://git.openwrt.org/openwrt/openwrt.git
 cd openwrt
-git checkout v24.10.2
+git checkout v24.10.8
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 

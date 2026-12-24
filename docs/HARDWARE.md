@@ -112,8 +112,9 @@ cross-checking the factory `test_led` groups):
 The device tree gives them standard `mobile` / `signal` functions. By default
 they are driven by the optional `ltesignal` daemon (section 8); any segment not
 claimed by `ltesignal` is free for normal OpenWrt LED triggers. The two Wi-Fi
-activity LEDs are `mt76-phy0` / `mt76-phy1`, driven by the driver (they support
-brightness levels, not just on/off).
+activity LEDs are `mt76-phy0` (2.4 GHz, MT7603E LED output 0) and `mt76-phy1`
+(5 GHz, MT7612E LED output 2), both active low. They are driven by the Wi-Fi
+driver and can be configured in LuCI under *System > LED Configuration*.
 
 > **Not on SoC GPIOs:** the **Power** and **"4g"** indicators are driven by a
 > 74HC164 shift register on the **Sequans module** side, written by the
